@@ -732,13 +732,3 @@ diff --git a/chrome/installer/util/util_constants.h b/chrome/installer/util/util
  // Tells installer to expect to be run as a subsidiary to an MSI.
  inline constexpr char kMsi[] = "msi";
  
-diff --git a/chrome/test/enterprise/e2e/infra/installer_data b/chrome/test/enterprise/e2e/infra/installer_data
---- a/chrome/test/enterprise/e2e/infra/installer_data
-+++ b/chrome/test/enterprise/e2e/infra/installer_data
-@@ -1,5 +1,6 @@
- {
-   "distribution":{
-+     "make_chrome_default":true,
-      "system_level":true,
-      "verbose_logging":true,
-      "chrome":true,

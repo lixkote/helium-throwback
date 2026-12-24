@@ -8,6 +8,7 @@
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -123,6 +124,38 @@ def _mount_sources_for(patch_paths, tree_path):
             return
 
 
+def _patch_key(patch_path):
+    # helium-chromium/throwback/rework/001-foo.patch
+    for parent in patch_path.parents:
+        if (parent / 'series').is_file():
+            return f'{parent.parent.name}/{patch_path.relative_to(parent).as_posix()}'
+    return patch_path.name
+
+
+def _apply_with_journal(cmd, patch_path, tree_path, journal):
+    """Applies a patch and notes it down. Returns False and leaves the tree alone if it doesnt fit"""
+    key = _patch_key(patch_path)
+    if '/throwback/' in key:
+        check = subprocess.run([*cmd, '--dry-run'], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, check=False)
+        if check.returncode:
+            output = check.stdout.decode('utf-8', 'replace').replace('\r', '')
+            print(output, flush=True)
+            # keep the files that didnt match, needed to fix the patch
+            for block in re.split(r'^(?:checking|patching) file ', output, flags=re.M)[1:]:
+                name = block.splitlines()[0].strip(" '")
+                source = tree_path / name
+                if 'FAILED' in block and source.is_file():
+                    target = journal.parent / 'failed' / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
+            return False
+    subprocess.run(cmd, check=True)
+    with journal.open('a', encoding='utf-8') as file:
+        file.write(key + '\n')
+    return True
+
+
 def apply_patches(patch_path_iter, tree_path, reverse=False, patch_bin_path=None, fuzz=True):
     """
     Applies or reverses a list of patches. When applying, files from the
@@ -139,13 +172,22 @@ def apply_patches(patch_path_iter, tree_path, reverse=False, patch_bin_path=None
     """
     patch_paths = list(patch_path_iter)
     patch_bin_path = find_and_check_patch(patch_bin_path=patch_bin_path)
+    # set by throwback/build.ps1, lets it pick up where it stopped
+    journal = os.environ.get('HELIUM_PATCH_JOURNAL')
+    journal = Path(journal) if journal and not reverse else None
+    done = set()
+    if journal and journal.is_file():
+        done = set(journal.read_text(encoding='utf-8').split())
+    failed = []
     if reverse:
         patch_paths.reverse()
-    else:
+    elif not done:
         _mount_sources_for(patch_paths, tree_path)
 
     logger = get_logger()
     for patch_path, patch_num in zip(patch_paths, range(1, len(patch_paths) + 1)):
+        if _patch_key(patch_path) in done:
+            continue
         cmd = [
             str(patch_bin_path), '-p1', '--ignore-whitespace', '-i',
             str(patch_path), '-d',
@@ -164,7 +206,13 @@ def apply_patches(patch_path_iter, tree_path, reverse=False, patch_bin_path=None
 
         logger.info('* %s %s (%s/%s)', log_word, patch_path.name, patch_num, len(patch_paths))
         logger.debug(' '.join(cmd))
-        subprocess.run(cmd, check=True)
+        if not journal:
+            subprocess.run(cmd, check=True)
+        elif not _apply_with_journal(cmd, patch_path, tree_path, journal):
+            failed.append(patch_path.name)
+
+    if failed:
+        raise RuntimeError(f'{len(failed)} patches didnt apply: ' + ', '.join(failed))
 
 
 def generate_patches_from_series(patches_dir, resolve=False):
