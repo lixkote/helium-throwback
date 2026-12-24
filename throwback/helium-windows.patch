@@ -1,0 +1,67 @@
+diff --git a/installer/helium.nsi b/installer/helium.nsi
+index e0f69d4..6f143d1 100644
+--- a/installer/helium.nsi
++++ b/installer/helium.nsi
+@@ -22,10 +22,10 @@
+ !include "FileFunc.nsh"
+ 
+ ; --- Product Information ---
+-!define PRODUCT_NAME "Helium"
+-!define PRODUCT_PUBLISHER "imput"
+-!define PRODUCT_COMPANY_PATH "imput"
+-!define PRODUCT_GUID "{FB68A146-637A-48C2-A0C4-1565DE45FEBD}"
++!define PRODUCT_NAME "Helium Throwback"
++!define PRODUCT_PUBLISHER "lixkote"
++!define PRODUCT_COMPANY_PATH "lixkote"
++!define PRODUCT_GUID "{8E3C5F1A-2D47-4B9E-9A61-7C0D4F28B315}"
+ 
+ ; --- Installer Configuration ---
+ Name "${PRODUCT_NAME} ${VERSION}"
+@@ -172,9 +172,9 @@ Function .onInit
+     StrCpy $InstallType "system"
+   ${EndIf}
+ 
+-  ; Check Windows version (setup.exe requires Windows 10+)
+-  ${IfNot} ${AtLeastWin10}
+-    MessageBox MB_OK|MB_ICONSTOP "${PRODUCT_NAME} requires Windows 10 or later."
++  ; win7 and up
++  ${IfNot} ${AtLeastWin7}
++    MessageBox MB_OK|MB_ICONSTOP "${PRODUCT_NAME} requires Windows 7 or later."
+     Abort
+   ${EndIf}
+ 
+@@ -264,7 +264,7 @@ Section "Install" SecInstall
+     ${Case} "9"
+       ; OS_NOT_SUPPORTED
+       DetailPrint "This operating system is not supported."
+-      MessageBox MB_OK|MB_ICONEXCLAMATION "${PRODUCT_NAME} requires Windows 10 or later."
++      MessageBox MB_OK|MB_ICONEXCLAMATION "${PRODUCT_NAME} requires Windows 7 or later."
+       StrCpy $InstallFailed "1"
+       ${Break}
+ 
+diff --git a/scripts/installer.py b/scripts/installer.py
+index 1d5c940..aaeb263 100644
+--- a/scripts/installer.py
++++ b/scripts/installer.py
+@@ -70,10 +70,10 @@ def create_packages(build_outputs, output_dir, cpu_arch='64bit', *, installer_in
+ 
+     target_cpu = get_target_cpu(installer_inputs)
+ 
+-    installer_output = output_dir / f'helium_{version}_{target_cpu}-installer.exe'
++    installer_output = output_dir / f'helium-throwback_{version}_{target_cpu}-installer.exe'
+     _build_nsis_installer(version, target_cpu, installer_inputs, installer_output)
+ 
+-    mini_installer_output = output_dir / f'helium_{version}_{target_cpu}-mini-installer.exe'
++    mini_installer_output = output_dir / f'helium-throwback_{version}_{target_cpu}-mini-installer.exe'
+     shutil.copy2(installer_inputs / 'mini_installer.exe', mini_installer_output)
+ 
+     timestamp = None
+@@ -83,7 +83,7 @@ def create_packages(build_outputs, output_dir, cpu_arch='64bit', *, installer_in
+     except FileNotFoundError:
+         pass
+ 
+-    output = output_dir / f'helium_{version}_{target_cpu}-windows.zip'
++    output = output_dir / f'helium-throwback_{version}_{target_cpu}-windows.zip'
+ 
+     filescfg.create_archive(
+         portable_files(build_outputs, cpu_arch), tuple(), build_outputs, output, timestamp)
