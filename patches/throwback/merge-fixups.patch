@@ -1,5 +1,23 @@
 # rework stuff that didnt line up with helium on 159
 
+diff --git a/base/win/win_util.cc b/base/win/win_util.cc
+--- a/base/win/win_util.cc
++++ b/base/win/win_util.cc
+@@ -1532,8 +1532,12 @@ bool EnableStrictHandleCheckingForCurrentProcess() {
+   policy.HandleExceptionsPermanentlyEnabled =
+       policy.RaiseExceptionOnInvalidHandleReference = true;
+ 
+-  return ::SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy, &policy,
+-                                      sizeof(policy));
++  // not on win7
++  auto set_policy = reinterpret_cast<decltype(&::SetProcessMitigationPolicy)>(
++      ::GetProcAddress(::GetModuleHandleW(L"kernel32.dll"),
++                       "SetProcessMitigationPolicy"));
++  return set_policy &&
++         set_policy(ProcessStrictHandleCheckPolicy, &policy, sizeof(policy));
+ }
+ 
+ ScopedDomainStateForTesting::ScopedDomainStateForTesting(bool state)
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
 --- a/chrome/install_static/chromium_install_modes.h
 +++ b/chrome/install_static/chromium_install_modes.h
