@@ -38,7 +38,7 @@ if (-not (Test-Path "$Core\.git")) {
 }
 
 if ($Setup) {
-    Run powershell -NoProfile -ExecutionPolicy Bypass -File "$Hw\devutils\setup.ps1" -Path $Hw -SkipDevDrive
+    Run powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\setup.ps1" -Hw $Hw
     Write-Host "`nDone, open a new terminal and run throwback\build.ps1"
     return
 }
