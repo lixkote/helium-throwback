@@ -1,0 +1,14 @@
+# revert: win7dep: Remove WMI.Antivirus metrics
+# rework 0d90c70857828cf293ca3d7d432ff8ed2f82f5dc
+
+diff --git a/tools/metrics/histograms/metadata/enterprise/histograms.xml b/tools/metrics/histograms/metadata/enterprise/histograms.xml
+--- a/tools/metrics/histograms/metadata/enterprise/histograms.xml
++++ b/tools/metrics/histograms/metadata/enterprise/histograms.xml
+@@ -5573,6 +5573,7 @@ chromium-metrics-reviews@google.com.
+     Captures the response parsing error rate whenever collecting {Signal}.
+   </summary>
+   <token key="Signal">
++    <variant name="WMI.AntiVirus" summary="AntiVirus info from WMI"/>
+     <variant name="WMI.Hotfixes" summary="Hotfixes info from WMI"/>
+     <variant name="WSC.AntiVirus" summary="AntiVirus info from WSC"/>
+   </token>

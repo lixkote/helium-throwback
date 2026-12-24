@@ -1,0 +1,24 @@
+# revert: [PA] Create "Internal Partition" for metadata management
+# rework 6f5a395abd17cada6754f53535a34830c2fd3c8f
+
+diff --git a/base/allocator/partition_allocator/src/partition_alloc/internal_allocator.cc b/base/allocator/partition_allocator/src/partition_alloc/internal_allocator.cc
+--- a/base/allocator/partition_allocator/src/partition_alloc/internal_allocator.cc
++++ b/base/allocator/partition_allocator/src/partition_alloc/internal_allocator.cc
+@@ -7,8 +7,6 @@
+ #include "partition_alloc/internal/partition_root_internal.h"
+ 
+ namespace partition_alloc::internal {
+-PA_COMPONENT_EXPORT(PARTITION_ALLOC)
+-PartitionRoot& InternalAllocatorRoot() {
+   static internal::base::NoDestructor<PartitionRoot> allocator([] {
+     // Disable features using the internal root to avoid reentrancy issue.
+     PartitionOptions opts;
+@@ -16,6 +14,8 @@ PartitionRoot& InternalAllocatorRoot() {
+     return opts;
+   }());
+ 
++PA_COMPONENT_EXPORT(PARTITION_ALLOC)
++PartitionRoot& InternalAllocatorRoot() {
+   return *allocator;
+ }
+ 

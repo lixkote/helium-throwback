@@ -1,0 +1,22 @@
+# revert: Add Heap corruption chrome URLs.
+# rework eb4a6ff50a1b18459d68ebbd066610cd483b6faa
+
+diff --git a/base/debug/invalid_access_win.cc b/base/debug/invalid_access_win.cc
+--- a/base/debug/invalid_access_win.cc
++++ b/base/debug/invalid_access_win.cc
+@@ -48,8 +48,13 @@ void IndirectCall(FuncType* func) {
+ void CreateSyntheticHeapCorruption() {
+   EXCEPTION_RECORD record = {};
+   record.ExceptionCode = STATUS_HEAP_CORRUPTION;
+-  RaiseFailFastException(&record, nullptr,
+-                         FAIL_FAST_GENERATE_EXCEPTION_ADDRESS);
++        HMODULE k32handle = GetModuleHandleW(L"kernelbase.dll");
++        auto pfnRaiseFailFastException =
++            (decltype(RaiseFailFastException)*)GetProcAddress(k32handle, "RaiseFailFastException");
++        if (pfnRaiseFailFastException)
++        {
++            pfnRaiseFailFastException(&record, nullptr, FAIL_FAST_GENERATE_EXCEPTION_ADDRESS);
++        }
+ }
+ 
+ }  // namespace

@@ -1,0 +1,276 @@
+# revert: [Windows] Remove remaining sandbox Windows version checks.
+# rework af8bb4e5de9a12c7e9443ca5b50198e8d22c05bd
+
+diff --git a/sandbox/features.cc b/sandbox/features.cc
+--- a/sandbox/features.cc
++++ b/sandbox/features.cc
+@@ -4,10 +4,6 @@
+ 
+ #include "sandbox/features.h"
+ 
+-#if BUILDFLAG(IS_WIN)
+-#include "base/win/windows_version.h"
+-#endif
+-
+ namespace sandbox::features {
+ #if BUILDFLAG(IS_WIN)
+ bool IsAppContainerSandboxSupported() {
+diff --git a/sandbox/features.h b/sandbox/features.h
+--- a/sandbox/features.h
++++ b/sandbox/features.h
+@@ -7,6 +7,10 @@
+ 
+ #include "build/build_config.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include "base/win/windows_version.h"
++#endif
++
+ namespace sandbox::features {
+ #if BUILDFLAG(IS_WIN)
+ // Returns whether the App Container Sandbox is supported by the current
+diff --git a/sandbox/policy/switches.cc b/sandbox/policy/switches.cc
+--- a/sandbox/policy/switches.cc
++++ b/sandbox/policy/switches.cc
+@@ -5,6 +5,7 @@
+ #include "sandbox/policy/switches.h"
+ 
+ #include "build/build_config.h"
++#include "base/win/windows_version.h"
+ 
+ namespace sandbox::policy::switches {
+ 
+diff --git a/sandbox/win/src/address_sanitizer_test.cc b/sandbox/win/src/address_sanitizer_test.cc
+--- a/sandbox/win/src/address_sanitizer_test.cc
++++ b/sandbox/win/src/address_sanitizer_test.cc
+@@ -15,6 +15,7 @@
+ #include "base/logging.h"
+ #include "base/path_service.h"
+ #include "base/win/scoped_handle.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/tests/common/controller.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+diff --git a/sandbox/win/src/filesystem_policy.cc b/sandbox/win/src/filesystem_policy.cc
+--- a/sandbox/win/src/filesystem_policy.cc
++++ b/sandbox/win/src/filesystem_policy.cc
+@@ -15,6 +15,7 @@
+ #include "base/notreached.h"
+ #include "base/win/scoped_handle.h"
+ #include "base/win/windows_handle_util.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/internal_types.h"
+ #include "sandbox/win/src/ipc_tags.h"
+ #include "sandbox/win/src/nt_internals.h"
+diff --git a/sandbox/win/src/handle_inheritance_test.cc b/sandbox/win/src/handle_inheritance_test.cc
+--- a/sandbox/win/src/handle_inheritance_test.cc
++++ b/sandbox/win/src/handle_inheritance_test.cc
+@@ -7,6 +7,7 @@
+ #include "base/files/file_util.h"
+ #include "base/files/scoped_temp_dir.h"
+ #include "base/win/scoped_handle.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/tests/common/controller.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+diff --git a/sandbox/win/src/heap_helper.cc b/sandbox/win/src/heap_helper.cc
+--- a/sandbox/win/src/heap_helper.cc
++++ b/sandbox/win/src/heap_helper.cc
+@@ -10,6 +10,7 @@
+ #include "base/logging.h"
+ #include "base/memory/raw_ptr_exclusion.h"
+ #include "base/memory/ref_counted.h"
++#include "base/win/windows_version.h"
+ 
+ namespace sandbox {
+ namespace {
+@@ -98,6 +99,10 @@ bool HeapFlags(HANDLE handle, DWORD* flags) {
+ }
+ 
+ HANDLE FindCsrPortHeap() {
++  if (base::win::GetVersion() < base::win::Version::WIN10) {
++    // This functionality has not been verified on versions before Win10.
++    return nullptr;
++  }
+   DWORD number_of_heaps = ::GetProcessHeaps(0, nullptr);
+   auto all_heaps = base::HeapArray<HANDLE>::Uninit(number_of_heaps);
+   if (::GetProcessHeaps(number_of_heaps, all_heaps.data()) != number_of_heaps) {
+diff --git a/sandbox/win/src/job.cc b/sandbox/win/src/job.cc
+--- a/sandbox/win/src/job.cc
++++ b/sandbox/win/src/job.cc
+@@ -10,6 +10,7 @@
+ 
+ #include <utility>
+ 
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/security_level.h"
+ 
+ namespace sandbox {
+diff --git a/sandbox/win/src/policy_broker.cc b/sandbox/win/src/policy_broker.cc
+--- a/sandbox/win/src/policy_broker.cc
++++ b/sandbox/win/src/policy_broker.cc
+@@ -10,6 +10,7 @@
+ 
+ #include "base/check.h"
+ #include "base/win/pe_image.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/interception.h"
+ #include "sandbox/win/src/interceptors.h"
+ #include "sandbox/win/src/internal_types.h"
+diff --git a/sandbox/win/src/process_mitigations_win32k_dispatcher.cc b/sandbox/win/src/process_mitigations_win32k_dispatcher.cc
+--- a/sandbox/win/src/process_mitigations_win32k_dispatcher.cc
++++ b/sandbox/win/src/process_mitigations_win32k_dispatcher.cc
+@@ -10,6 +10,7 @@
+ #include "base/memory/platform_shared_memory_region.h"
+ #include "base/memory/unsafe_shared_memory_region.h"
+ #include "base/unguessable_token.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/interception.h"
+ #include "sandbox/win/src/interceptors.h"
+ #include "sandbox/win/src/ipc_tags.h"
+diff --git a/sandbox/win/src/process_thread_interception.cc b/sandbox/win/src/process_thread_interception.cc
+--- a/sandbox/win/src/process_thread_interception.cc
++++ b/sandbox/win/src/process_thread_interception.cc
+@@ -7,6 +7,7 @@
+ #include <stdint.h>
+ 
+ #include <optional>
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/crosscall_client.h"
+ #include "sandbox/win/src/ipc_tags.h"
+ #include "sandbox/win/src/policy_params.h"
+diff --git a/sandbox/win/src/restricted_token_utils.cc b/sandbox/win/src/restricted_token_utils.cc
+--- a/sandbox/win/src/restricted_token_utils.cc
++++ b/sandbox/win/src/restricted_token_utils.cc
+@@ -13,6 +13,7 @@
+ #include "base/notreached.h"
+ #include "base/win/access_token.h"
+ #include "base/win/security_descriptor.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/acl.h"
+ #include "sandbox/win/src/restricted_token.h"
+ #include "sandbox/win/src/sandbox_nt_util.h"
+diff --git a/sandbox/win/src/sandbox_policy_base.cc b/sandbox/win/src/sandbox_policy_base.cc
+--- a/sandbox/win/src/sandbox_policy_base.cc
++++ b/sandbox/win/src/sandbox_policy_base.cc
+@@ -261,12 +261,16 @@ ResultCode ConfigBase::AllowFileAccess(FileSemantics semantics,
+ }
+ 
+ ResultCode ConfigBase::SetFakeGdiInit() {
++  // Win32k intercept rules only supported on Windows 8 and above. This must
++  // match the version checks in process_mitigations.cc for consistency.
++  if (base::win::GetVersion() >= base::win::Version::WIN8) {
+   DCHECK_EQ(MITIGATION_WIN32K_DISABLE, mitigations_ & MITIGATION_WIN32K_DISABLE)
+       << "Enable MITIGATION_WIN32K_DISABLE before adding win32k policy "
+          "rules.";
+   if (!ProcessMitigationsWin32KLockdownPolicy::GenerateRules(PolicyMaker())) {
+     return SBOX_ERROR_BAD_PARAMS;
+   }
++  }
+   return SBOX_ALL_OK;
+ }
+ 
+@@ -461,8 +465,10 @@ void ConfigBase::SetDisconnectCsrss() {
+ // CreateThread EAT patch used when this is enabled.
+ // See https://crbug.com/783296#c27.
+ #if defined(_WIN64) && !defined(ADDRESS_SANITIZER)
++  if (base::win::GetVersion() >= base::win::Version::WIN10) {
+   is_csrss_connected_ = false;
+   AddKernelObjectToClose(HandleToClose::kDisconnectCsrss);
++  }
+ #endif  // !defined(_WIN64) || defined(ADDRESS_SANITIZER)
+ }
+ 
+diff --git a/sandbox/win/src/startup_information_helper.cc b/sandbox/win/src/startup_information_helper.cc
+--- a/sandbox/win/src/startup_information_helper.cc
++++ b/sandbox/win/src/startup_information_helper.cc
+@@ -73,6 +73,8 @@ void StartupInformationHelper::AddInheritedHandle(HANDLE handle) {
+ }
+ 
+ void StartupInformationHelper::SetAppContainer(AppContainer* container) {
++  // Only supported for Windows 8+.
++  DCHECK(base::win::GetVersion() >= base::win::Version::WIN8);
+   // LowPrivilegeAppContainer only supported for Windows 10+
+   DCHECK(!container->GetEnableLowPrivilegeAppContainer() ||
+          base::win::GetVersion() >= base::win::Version::WIN10_RS1);
+diff --git a/sandbox/win/src/startup_information_helper.h b/sandbox/win/src/startup_information_helper.h
+--- a/sandbox/win/src/startup_information_helper.h
++++ b/sandbox/win/src/startup_information_helper.h
+@@ -12,6 +12,7 @@
+ 
+ #include "base/memory/scoped_refptr.h"
+ #include "base/win/startup_information.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/app_container_base.h"
+ #include "sandbox/win/src/process_mitigations.h"
+ #include "sandbox/win/src/security_capabilities.h"
+diff --git a/sandbox/win/src/target_process.cc b/sandbox/win/src/target_process.cc
+--- a/sandbox/win/src/target_process.cc
++++ b/sandbox/win/src/target_process.cc
+@@ -26,6 +26,7 @@
+ #include "base/win/scoped_handle.h"
+ #include "base/win/security_util.h"
+ #include "base/win/startup_information.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/crosscall_client.h"
+ #include "sandbox/win/src/crosscall_server.h"
+ #include "sandbox/win/src/policy_low_level.h"
+diff --git a/sandbox/win/src/target_services.cc b/sandbox/win/src/target_services.cc
+--- a/sandbox/win/src/target_services.cc
++++ b/sandbox/win/src/target_services.cc
+@@ -17,6 +17,7 @@
+ #include "base/containers/span.h"
+ #include "base/logging.h"
+ #include "base/win/access_token.h"
++#include "base/win/windows_version.h"
+ #include "sandbox/win/src/acl.h"
+ #include "sandbox/win/src/crosscall_client.h"
+ #include "sandbox/win/src/handle_closer_agent.h"
+diff --git a/sandbox/win/src/window.cc b/sandbox/win/src/window.cc
+--- a/sandbox/win/src/window.cc
++++ b/sandbox/win/src/window.cc
+@@ -12,6 +12,7 @@
+ #include "base/win/security_descriptor.h"
+ #include "base/win/sid.h"
+ #include "base/win/win_util.h"
++#include "base/win/windows_version.h"
+ 
+ namespace sandbox {
+ 
+@@ -85,8 +86,10 @@ ResultCode CreateAltDesktop(HWINSTA winsta, HDESK* desktop) {
+     // replace the NULL DACL with one that has a single ACE that allows access
+     // to everyone, so the desktop remains accessible when we further modify
+     // the DACL. Also need WinBuiltinAnyPackageSid for AppContainer processes.
+-    sd->SetDaclEntry(base::win::WellKnownSid::kAllApplicationPackages,
+-                     base::win::SecurityAccessMode::kGrant, GENERIC_ALL, 0);
++      if (base::win::GetVersion() >= base::win::Version::WIN8) {
++      sd->SetDaclEntry(base::win::WellKnownSid::kAllApplicationPackages,
++                       base::win::SecurityAccessMode::kGrant, GENERIC_ALL, 0);
++      }
+     sd->SetDaclEntry(base::win::WellKnownSid::kWorld,
+                      base::win::SecurityAccessMode::kGrant, GENERIC_ALL, 0);
+   }
+diff --git a/sandbox/win/tests/integration_tests/cfi_unittest.cc b/sandbox/win/tests/integration_tests/cfi_unittest.cc
+--- a/sandbox/win/tests/integration_tests/cfi_unittest.cc
++++ b/sandbox/win/tests/integration_tests/cfi_unittest.cc
+@@ -9,6 +9,7 @@
+ #include "base/files/scoped_temp_dir.h"
+ #include "base/notreached.h"
+ #include "base/path_service.h"
++#include "base/win/windows_version.h"
+ #include "build/build_config.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+@@ -76,6 +77,12 @@ TEST(CFGSupportTests, LongJmp) {
+ // Make sure Microsoft binaries compiled with CFG cannot call indirect pointers
+ // not listed in the loader config for this test binary.
+ TEST(CFGSupportTests, MsIndirectFailure) {
++  // CFG is only supported on >= Win8.1 Update 3.
++  // Not checking for update, since test infra is updated and it would add
++  // a lot of complexity.
++  if (base::win::GetVersion() < base::win::Version::WIN8_1)
++    return;
++
+   base::FilePath exe_path;
+   ASSERT_TRUE(base::PathService::Get(base::FILE_EXE, &exe_path));
+ 

@@ -1,0 +1,33 @@
+# revert: Add WER runtime exception helper module for Windows
+# rework 80520bd937021dfc37a67ca027291491120d3f27
+
+diff --git a/third_party/crashpad/crashpad/client/crashpad_client_win.cc b/third_party/crashpad/crashpad/client/crashpad_client_win.cc
+--- a/third_party/crashpad/crashpad/client/crashpad_client_win.cc
++++ b/third_party/crashpad/crashpad/client/crashpad_client_win.cc
+@@ -817,8 +817,25 @@ bool CrashpadClient::RegisterWerModule(const std::wstring& path) {
+   g_wer_registration.pointers.ExceptionRecord = &g_wer_registration.exception;
+   g_wer_registration.pointers.ContextRecord = &g_wer_registration.context;
+ 
++    HMODULE hWerModule=GetModuleHandleW(L"kernel32.dll");
++
++    if (hWerModule == NULL)
++    {
++        return true;
++    }
++
++    typedef HRESULT (WINAPI * WerRegisterRuntimeExceptionModuleFnPtr)(PCWSTR, PVOID);
++    WerRegisterRuntimeExceptionModuleFnPtr pFnWerRegisterRuntimeExceptionModule;
++
++    pFnWerRegisterRuntimeExceptionModule = (WerRegisterRuntimeExceptionModuleFnPtr)
++                                        GetProcAddress(hWerModule, "WerRegisterRuntimeExceptionModule");
++
++    if (pFnWerRegisterRuntimeExceptionModule == NULL)
++    {
++       return true;
++    }
+   HRESULT res =
+-      WerRegisterRuntimeExceptionModule(path.c_str(), &g_wer_registration);
++      pFnWerRegisterRuntimeExceptionModule(path.c_str(), &g_wer_registration);
+   return res == S_OK;
+ }
+ 

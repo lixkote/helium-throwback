@@ -1,0 +1,15 @@
+# revert: Enable FontDataService by default on Windows
+# rework 8a88dd86918ef8f78b4fcfc58570b76f8cef83c3
+
+diff --git a/content/common/features.cc b/content/common/features.cc
+--- a/content/common/features.cc
++++ b/content/common/features.cc
+@@ -309,7 +309,7 @@ BASE_FEATURE(kFocusRenderWidgetHostViewAndroidOnMouseDown,
+ // Windows and Linux (via separate features and experiments). See
+ // crbug.com/335680565.
+ #if BUILDFLAG(IS_WIN)
+-BASE_FEATURE(kFontDataServiceAllWebContents, base::FEATURE_ENABLED_BY_DEFAULT);
++BASE_FEATURE(kFontDataServiceAllWebContents, base::FEATURE_DISABLED_BY_DEFAULT);
+ const base::FeatureParam<FontDataServiceTypefaceType>::Option
+     font_data_service_typeface[] = {
+         {FontDataServiceTypefaceType::kDwrite, "DWrite"},

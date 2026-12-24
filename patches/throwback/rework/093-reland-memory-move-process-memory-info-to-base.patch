@@ -1,0 +1,15 @@
+# revert: Reland "[memory] Move process memory info to base"
+# rework 490c80fbeef7f806646da05175e4430d34ea28b1
+
+diff --git a/base/process/process_metrics_win.cc b/base/process/process_metrics_win.cc
+--- a/base/process/process_metrics_win.cc
++++ b/base/process/process_metrics_win.cc
+@@ -226,7 +226,7 @@ ProcessMetrics::ProcessMetrics(ProcessHandle process) {
+   HANDLE duplicate_handle = INVALID_HANDLE_VALUE;
+   BOOL result = ::DuplicateHandle(::GetCurrentProcess(), process,
+                                   ::GetCurrentProcess(), &duplicate_handle,
+-                                  PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0);
++                                  PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, 0);
+   if (!result) {
+     // Even with PROCESS_QUERY_LIMITED_INFORMATION, DuplicateHandle can fail
+     // with ERROR_ACCESS_DENIED. And it's always possible to run out of handles.

@@ -1,0 +1,132 @@
+# revert: Remove disable-win32-lockdown flag.
+# rework cafd683955ef1d85212ca1400d1376d059f71df2
+
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -4111,6 +4111,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+       switches::kRendererWaitForJavaDebugger,
+ #endif
+ #if BUILDFLAG(IS_WIN)
++    sandbox::policy::switches::kDisableWin32kLockDown,
+       switches::kDisableHighResTimer,
+     switches::kEnableWin7WebRtcHWH264Decoding,
+       switches::kTextContrast,
+diff --git a/content/browser/service_host/utility_sandbox_delegate_win.cc b/content/browser/service_host/utility_sandbox_delegate_win.cc
+--- a/content/browser/service_host/utility_sandbox_delegate_win.cc
++++ b/content/browser/service_host/utility_sandbox_delegate_win.cc
+@@ -18,6 +18,7 @@
+ #include "content/public/common/content_client.h"
+ #include "content/public/common/content_switches.h"
+ #include "content/utility/sandbox_delegate_data.mojom.h"
++#include "sandbox/policy/switches.h"
+ #include "sandbox/policy/features.h"
+ #include "sandbox/policy/mojom/sandbox.mojom.h"
+ #include "sandbox/policy/win/sandbox_win.h"
+@@ -494,10 +495,12 @@ bool UtilitySandboxedProcessLauncherDelegate::InitializeConfig(
+       (sandbox_type_ == sandbox::mojom::Sandbox::kSpeechRecognition &&
+        base::FeatureList::IsEnabled(
+            sandbox::policy::features::kSpeechRecognitionSandboxHardening))) {
++    if (sandbox::policy::IsWin32kLockdownEnabled()) {
+     auto result = sandbox::policy::SandboxWin::AddWin32kLockdownPolicy(config);
+     if (result != sandbox::SBOX_ALL_OK) {
+       return false;
+     }
++    }
+ 
+     config->SetFilterEnvironment(true);
+   }
+diff --git a/sandbox/policy/switches.cc b/sandbox/policy/switches.cc
+--- a/sandbox/policy/switches.cc
++++ b/sandbox/policy/switches.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "build/build_config.h"
+ #include "base/win/windows_version.h"
++#include "base/command_line.h"
+ 
+ namespace sandbox::policy::switches {
+ 
+@@ -31,6 +32,9 @@ const char kDisableSeccompFilterSandbox[] = "disable-seccomp-filter-sandbox";
+ // Disable the setuid sandbox (Linux only).
+ const char kDisableSetuidSandbox[] = "disable-setuid-sandbox";
+ 
++// Disables the Win32K process mitigation policy for child processes.
++const char kDisableWin32kLockDown[] = "disable-win32k-lockdown";
++
+ // Disables the WebNN compiler process sandbox.
+ const char kDisableWebNNCompilerSandbox[] = "disable-webnn-compiler-sandbox";
+ 
+@@ -82,3 +86,18 @@ const char kAppShimProcessType[] = "app-shim";
+ const char kNoOpForTestingProcessType[] = "no-op-for-testing";
+ 
+ }  // namespace sandbox::policy::switches
++
++#if BUILDFLAG(IS_WIN)
++
++namespace sandbox {
++namespace policy {
++bool IsWin32kLockdownEnabled() {
++  return base::win::GetVersion() >= base::win::Version::WIN8 &&
++         !base::CommandLine::ForCurrentProcess()->HasSwitch(
++             switches::kDisableWin32kLockDown);
++}
++}  // namespace policy
++}  // namespace sandbox
++
++#endif
++
+diff --git a/sandbox/policy/switches.h b/sandbox/policy/switches.h
+--- a/sandbox/policy/switches.h
++++ b/sandbox/policy/switches.h
+@@ -21,6 +21,7 @@ SANDBOX_POLICY_EXPORT extern const char kDisableLandlockSandbox[];
+ SANDBOX_POLICY_EXPORT extern const char kDisableNamespaceSandbox[];
+ SANDBOX_POLICY_EXPORT extern const char kDisableSeccompFilterSandbox[];
+ SANDBOX_POLICY_EXPORT extern const char kDisableSetuidSandbox[];
++SANDBOX_POLICY_EXPORT extern const char kDisableWin32kLockDown[];
+ SANDBOX_POLICY_EXPORT extern const char kDisableWebNNCompilerSandbox[];
+ SANDBOX_POLICY_EXPORT extern const char kGpuSandboxAllowSysVShm[];
+ SANDBOX_POLICY_EXPORT extern const char kGpuSandboxFailuresFatal[];
+@@ -50,4 +51,15 @@ SANDBOX_POLICY_EXPORT extern const char kNoOpForTestingProcessType[];
+ 
+ }  // namespace sandbox::policy::switches
+ 
++namespace sandbox {
++namespace policy {
++#if BUILDFLAG(IS_WIN)
++// Returns whether Win32k lockdown is enabled for child processes or not.
++// Not really a switch, but uses one under the covers.
++SANDBOX_POLICY_EXPORT bool IsWin32kLockdownEnabled();
++#endif
++}  // namespace policy
++}  // namespace sandbox
++
++
+ #endif  // SANDBOX_POLICY_SWITCHES_H_
+diff --git a/sandbox/policy/win/sandbox_win.cc b/sandbox/policy/win/sandbox_win.cc
+--- a/sandbox/policy/win/sandbox_win.cc
++++ b/sandbox/policy/win/sandbox_win.cc
+@@ -592,10 +592,13 @@ ResultCode GenerateConfigForSandboxedProcess(const base::CommandLine& cmd_line,
+     // TODO(crbug.com/40088338) Remove if we can reliably not load
+     // cryptbase.dll.
+     config->AddKernelObjectToClose(HandleToClose::kKsecDD);
++#if !defined(NACL_WIN64)
++  if (IsWin32kLockdownEnabled())
+     if (const auto result = SandboxWin::AddWin32kLockdownPolicy(config);
+         result != SBOX_ALL_OK) {
+       return result;
+     }
++#endif
+   }
+ 
+   if (!delegate->DisableDefaultPolicy()) {
+@@ -809,8 +812,7 @@ ResultCode SandboxWin::AddAppContainerPolicy(TargetConfig* config,
+ // static
+ ResultCode SandboxWin::AddWin32kLockdownPolicy(TargetConfig* config) {
+   DCHECK(!config->IsConfigured());
+-  // Win32k Lockdown is supported on Windows 8+.
+-  if (base::win::GetVersion() < base::win::Version::WIN8)
++  if (!IsWin32kLockdownEnabled())
+     return SBOX_ALL_OK;
+ 
+   MitigationFlags flags = config->GetProcessMitigations();

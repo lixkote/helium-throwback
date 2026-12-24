@@ -1,0 +1,25 @@
+# revert: Add IPv6 link local scope ID to IPEndPoint
+# rework 182f32f9b5dcca678b5a6f35b3f17fc71e248f35
+
+diff --git a/net/base/ip_endpoint.cc b/net/base/ip_endpoint.cc
+--- a/net/base/ip_endpoint.cc
++++ b/net/base/ip_endpoint.cc
+@@ -93,7 +93,17 @@ base::Value IPEndPoint::ScopeIdToInterfaceNameValue(
+     name = index_to_name_func_for_testing_(scope_id.value(),
+                                            base::span<char>(buf));
+   } else {
+-    name = if_indextoname(scope_id.value(), buf);
++typedef PCHAR (NETIOAPI_API_ *PGNSI)(NET_IFINDEX, PCHAR);
++
++   PGNSI pGNSI;
++
++   pGNSI = (PGNSI) GetProcAddress(
++      GetModuleHandleW(L"Iphlpapi.dll"), 
++      "if_indextoname");
++   if(NULL != pGNSI)
++   {
++    name = pGNSI(scope_id.value(), buf);
++   }
+   }
+ 
+   if (!name) {

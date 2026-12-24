@@ -1,0 +1,42 @@
+# revert: Harden Mojo IPCz and verify server privilege in updater and EC
+# rework 0e083d39ead647192b1bbeccf443b3a4630f27f1
+
+diff --git a/mojo/core/ipcz_driver/invitation.cc b/mojo/core/ipcz_driver/invitation.cc
+--- a/mojo/core/ipcz_driver/invitation.cc
++++ b/mojo/core/ipcz_driver/invitation.cc
+@@ -137,11 +137,17 @@ base::Process OpenRemoteProcess(
+   base::ProcessId server_pid = 0;
+   base::ProcessId current_pid = base::GetCurrentProcId();
+ 
+-  if (!GetNamedPipeClientProcessId(handle, &client_pid)) {
++typedef	BOOL (WINAPI *GetNamedPipeClientProcessIdfunc)(HANDLE, PULONG);
++GetNamedPipeClientProcessIdfunc pfnGetNamedPipeClientProcessId = NULL;
++GetNamedPipeClientProcessIdfunc pfnGetNamedPipeServerProcessId = NULL;
++  HMODULE hmod = GetModuleHandleW(L"Kernel32.dll");
++  pfnGetNamedPipeClientProcessId = (GetNamedPipeClientProcessIdfunc)GetProcAddress(hmod, "GetNamedPipeClientProcessId");
++  pfnGetNamedPipeServerProcessId = (GetNamedPipeClientProcessIdfunc)GetProcAddress(hmod, "GetNamedPipeServerProcessId");
++  if (pfnGetNamedPipeClientProcessId && !pfnGetNamedPipeClientProcessId(handle, &client_pid)) {
+     PLOG(ERROR) << "GetNamedPipeClientProcessId failed";
+     return base::Process();
+   }
+-  if (!GetNamedPipeServerProcessId(handle, &server_pid)) {
++  if (pfnGetNamedPipeServerProcessId && !pfnGetNamedPipeServerProcessId(handle, &server_pid)) {
+     PLOG(ERROR) << "GetNamedPipeServerProcessId failed";
+     return base::Process();
+   }
+diff --git a/mojo/public/cpp/platform/named_platform_channel_win.cc b/mojo/public/cpp/platform/named_platform_channel_win.cc
+--- a/mojo/public/cpp/platform/named_platform_channel_win.cc
++++ b/mojo/public/cpp/platform/named_platform_channel_win.cc
+@@ -46,7 +46,11 @@ ServerPrivilegeStatus VerifyServerPrivilege(
+     HANDLE pipe_handle,
+     NamedPlatformChannel::PipeNameType pipe_name_type) {
+   DWORD pid = 0;
+-  if (!GetNamedPipeServerProcessId(pipe_handle, &pid)) {
++typedef	BOOL (WINAPI *GetNamedPipeClientProcessIdfunc)(HANDLE, PULONG);
++GetNamedPipeClientProcessIdfunc pfnGetNamedPipeServerProcessId = NULL;
++  HMODULE hmod = GetModuleHandleW(L"Kernel32.dll");
++  pfnGetNamedPipeServerProcessId = (GetNamedPipeClientProcessIdfunc)GetProcAddress(hmod, "GetNamedPipeServerProcessId");
++  if (!pfnGetNamedPipeServerProcessId || !pfnGetNamedPipeServerProcessId(pipe_handle, &pid)) {
+     return ServerPrivilegeStatus::kRetryableError;
+   }
+ 

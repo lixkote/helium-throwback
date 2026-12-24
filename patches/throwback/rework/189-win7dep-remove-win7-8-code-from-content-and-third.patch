@@ -1,0 +1,226 @@
+# revert: win7dep: remove Win7/8 code from content and third_party/blink
+# rework 3682d7432ea6d3a50661ca565759509a57fe3d4c
+
+diff --git a/content/browser/renderer_host/media/media_devices_manager.cc b/content/browser/renderer_host/media/media_devices_manager.cc
+--- a/content/browser/renderer_host/media/media_devices_manager.cc
++++ b/content/browser/renderer_host/media/media_devices_manager.cc
+@@ -1006,8 +1006,7 @@ void MediaDevicesManager::StartMonitoringAndPopulateCache(
+              video_capture::features::
+                  kWinCameraMonitoringInVideoCaptureService) ||
+          switches::IsMediaFoundationCameraUsageMonitoringEnabled()) &&
+-        !base::FeatureList::IsEnabled(
+-            features::kRunVideoCaptureServiceInBrowserProcess)) {
++        features::IsVideoCaptureServiceEnabledForOutOfProcess()) {
+       RegisterVideoCaptureDevicesChangedObserver();
+     }
+ #endif
+@@ -2029,8 +2028,7 @@ void MediaDevicesManager::NotifyDeviceChange(
+ #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ void MediaDevicesManager::RegisterVideoCaptureDevicesChangedObserver() {
+   CHECK(!video_capture_service_device_changed_observer_);
+-  if (base::FeatureList::IsEnabled(
+-          features::kRunVideoCaptureServiceInBrowserProcess)) {
++  if (features::IsVideoCaptureServiceEnabledForBrowserProcess()) {
+     // Do not create a mojo connection when the video capture service is running
+     // in the browser process as the device monitor will send device change
+     // notifications directly to the system monitor in the browser process.
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -4112,6 +4112,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+ #endif
+ #if BUILDFLAG(IS_WIN)
+       switches::kDisableHighResTimer,
++    switches::kEnableWin7WebRtcHWH264Decoding,
+       switches::kTextContrast,
+       switches::kTextGamma,
+       switches::kTrySupportedChannelLayouts,
+diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
+--- a/content/child/runtime_features.cc
++++ b/content/child/runtime_features.cc
+@@ -60,6 +60,10 @@
+ #include "device/vr/public/cpp/features.h"
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++#include "base/win/windows_version.h"
++#endif
++
+ using blink::WebRuntimeFeatures;
+ 
+ namespace {
+@@ -390,6 +394,11 @@ void SetRuntimeFeaturesFromCommandLine(const base::CommandLine& command_line) {
+       mapping.feature_enabler(mapping.target_enabled_state);
+     }
+   }
++#if BUILDFLAG(IS_WIN)
++  if (base::win::GetVersion() >= base::win::Version::WIN10) {
++    WebRuntimeFeatures::EnableWebBluetooth(true);
++  }
++#endif
+ 
+   // Set EnableAutomationControlled if the caller passes
+   // --remote-debugging-port=0 on the command line. This means
+diff --git a/content/public/common/content_features.cc b/content/public/common/content_features.cc
+--- a/content/public/common/content_features.cc
++++ b/content/public/common/content_features.cc
+@@ -20,6 +20,10 @@
+ #include "base/android/device_info.h"
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++#include "base/win/windows_version.h"
++#endif
++
+ namespace features {
+ 
+ // All features in alphabetical order.
+@@ -1678,6 +1682,11 @@ VideoCaptureServiceConfiguration GetVideoCaptureServiceConfiguration() {
+ #elif BUILDFLAG(IS_IOS)
+   return VideoCaptureServiceConfiguration::kEnabledForBrowserProcess;
+ #else
++#if BUILDFLAG(IS_WIN)
++  if (base::win::GetVersion() <= base::win::Version::WIN7) {
++    return VideoCaptureServiceConfiguration::kEnabledForBrowserProcess;
++  }
++#endif
+   return base::FeatureList::IsEnabled(
+              features::kRunVideoCaptureServiceInBrowserProcess)
+              ? VideoCaptureServiceConfiguration::kEnabledForBrowserProcess
+diff --git a/content/public/common/content_switches.cc b/content/public/common/content_switches.cc
+--- a/content/public/common/content_switches.cc
++++ b/content/public/common/content_switches.cc
+@@ -949,6 +949,10 @@ const char kDeviceScaleFactor[]     = "device-scale-factor";
+ // Disable the Legacy Window which corresponds to the size of the WebContents.
+ const char kDisableLegacyIntermediateWindow[] = "disable-legacy-window";
+ 
++// Enables H264 HW decode acceleration for WebRtc on Win 7.
++const char kEnableWin7WebRtcHWH264Decoding[] =
++    "enable-win7-webrtc-hw-h264-decoding";
++
+ // DirectWrite FontCache is shared by browser to renderers using shared memory.
+ // This switch allows us to pass the shared memory handle to the renderer.
+ const char kFontCacheSharedHandle[] = "font-cache-shared-handle";
+diff --git a/content/public/common/content_switches.h b/content/public/common/content_switches.h
+--- a/content/public/common/content_switches.h
++++ b/content/public/common/content_switches.h
+@@ -268,6 +268,7 @@ CONTENT_EXPORT extern const char kPrefetchArgumentOther[];
+ // like renderers, etc.
+ CONTENT_EXPORT extern const char kDeviceScaleFactor[];
+ CONTENT_EXPORT extern const char kDisableLegacyIntermediateWindow[];
++CONTENT_EXPORT extern const char kEnableWin7WebRtcHWH264Decoding[];
+ // Switch to pass the font cache shared memory handle to the renderer.
+ CONTENT_EXPORT extern const char kFontCacheSharedHandle[];
+ CONTENT_EXPORT extern const char kRaiseTimerFrequency[];
+diff --git a/content/renderer/render_view_browsertest.cc b/content/renderer/render_view_browsertest.cc
+--- a/content/renderer/render_view_browsertest.cc
++++ b/content/renderer/render_view_browsertest.cc
+@@ -136,6 +136,10 @@
+ #include "third_party/blink/public/common/input/web_input_event.h"
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++#include "base/win/windows_version.h"
++#endif
++
+ #if BUILDFLAG(IS_OZONE)
+ #include "ui/events/keycodes/keyboard_code_conversion.h"
+ #endif
+@@ -3233,6 +3237,12 @@ TEST_F(RenderViewImplScaleFactorTest, ConvertViewportToWindow) {
+ TEST_F(RenderViewImplScaleFactorTest,
+        DISABLED_GetCompositionCharacterBoundsTest) {  // http://crbug.com/582016
+   SetDeviceScaleFactor(1.f);
++#if BUILDFLAG(IS_WIN)
++  // http://crbug.com/508747
++  if (base::win::GetVersion() >= base::win::Version::WIN10)
++    return;
++#endif
++
+   LoadHTML("<textarea id=\"test\"></textarea>");
+   ExecuteJavaScriptForTests("document.getElementById('test').focus();");
+ 
+diff --git a/content/renderer/renderer_blink_platform_impl.cc b/content/renderer/renderer_blink_platform_impl.cc
+--- a/content/renderer/renderer_blink_platform_impl.cc
++++ b/content/renderer/renderer_blink_platform_impl.cc
+@@ -143,6 +143,10 @@
+ #include "content/common/android/sync_compositor_statics.h"
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++#include "base/win/windows_version.h"
++#endif
++
+ using blink::Platform;
+ using blink::WebAudioDevice;
+ using blink::WebAudioLatencyHint;
+@@ -710,6 +714,22 @@ void RendererBlinkPlatformImpl::GetWebRTCRendererPreferences(
+   *allow_mdns_obfuscation = true;
+ }
+ 
++bool RendererBlinkPlatformImpl::IsWebRtcHWH264DecodingEnabled(
++    webrtc::VideoCodecType video_codec_type) {
++#if BUILDFLAG(IS_WIN)
++  // Do not use hardware decoding for H.264 on Win7, due to high latency.
++  // See https://crbug.com/webrtc/5717.
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kEnableWin7WebRtcHWH264Decoding) &&
++      video_codec_type == webrtc::kVideoCodecH264 &&
++      base::win::GetVersion() == base::win::Version::WIN7) {
++    DVLOG(1) << "H.264 HW decoding is not supported on Win7";
++    return false;
++  }
++#endif  // BUILDFLAG(IS_WIN)
++  return true;
++}
++
+ bool RendererBlinkPlatformImpl::IsWebRtcHWEncodingEnabled() {
+   return base::FeatureList::IsEnabled(::features::kWebRtcHWEncoding);
+ }
+diff --git a/content/renderer/renderer_blink_platform_impl.h b/content/renderer/renderer_blink_platform_impl.h
+--- a/content/renderer/renderer_blink_platform_impl.h
++++ b/content/renderer/renderer_blink_platform_impl.h
+@@ -184,6 +184,8 @@ class CONTENT_EXPORT RendererBlinkPlatformImpl : public BlinkPlatformImpl {
+       uint16_t* udp_min_port,
+       uint16_t* udp_max_port,
+       bool* allow_mdns_obfuscation) override;
++  bool IsWebRtcHWH264DecodingEnabled(
++      webrtc::VideoCodecType video_coded_type) override;
+   bool IsWebRtcHWEncodingEnabled() override;
+   bool IsWebRtcHWDecodingEnabled() override;
+   bool AllowsLoopbackInPeerConnection() override;
+diff --git a/third_party/blink/public/platform/platform.h b/third_party/blink/public/platform/platform.h
+--- a/third_party/blink/public/platform/platform.h
++++ b/third_party/blink/public/platform/platform.h
+@@ -60,6 +60,7 @@
+ #include "third_party/blink/public/platform/web_string.h"
+ #include "third_party/blink/public/platform/web_v8_value_converter.h"
+ #include "third_party/blink/public/platform/websocket_handshake_throttle_provider.h"
++#include "third_party/webrtc/api/video/video_codec_type.h"
+ #include "ui/base/resource/resource_scale_factor.h"
+ #include "ui/gl/angle_implementation.h"
+ #include "v8/include/v8-local-handle.h"
+@@ -684,6 +685,11 @@ class BLINK_PLATFORM_EXPORT Platform {
+       uint16_t* udp_max_port,
+       bool* allow_mdns_obfuscation) {}
+ 
++  virtual bool IsWebRtcHWH264DecodingEnabled(
++      webrtc::VideoCodecType video_coded_type) {
++    return true;
++  }
++
+   virtual bool IsWebRtcHWEncodingEnabled() { return true; }
+ 
+   virtual bool IsWebRtcHWDecodingEnabled() { return true; }
+diff --git a/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc b/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc
+--- a/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc
++++ b/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc
+@@ -569,6 +569,9 @@ std::unique_ptr<RTCVideoDecoderAdapter> RTCVideoDecoderAdapter::Create(
+   const webrtc::VideoCodecType video_codec_type =
+       webrtc::PayloadStringToCodecType(format.name);
+ 
++  if (!Platform::Current()->IsWebRtcHWH264DecodingEnabled(video_codec_type))
++    return nullptr;
++
+   // Bail early for unknown codecs.
+   if (WebRtcToMediaVideoCodec(video_codec_type) == media::VideoCodec::kUnknown)
+     return nullptr;

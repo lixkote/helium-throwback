@@ -1,0 +1,39 @@
+# revert: win7dep: Remove Win7/8 code from some chrome/browser dirs
+# rework 73e4f70fcb1913c0da887ae1c42a67d092c989cc
+
+diff --git a/chrome/browser/metrics/chrome_browser_main_extra_parts_metrics.cc b/chrome/browser/metrics/chrome_browser_main_extra_parts_metrics.cc
+--- a/chrome/browser/metrics/chrome_browser_main_extra_parts_metrics.cc
++++ b/chrome/browser/metrics/chrome_browser_main_extra_parts_metrics.cc
+@@ -802,6 +802,9 @@ void RecordIsPinnedToTaskbar3Histogram() {
+ // here:
+ // https://blogs.blackberry.com/en/2017/10/windows-10-parallel-loading-breakdown.
+ bool IsParallelDllLoadingEnabled() {
++  // Parallel DLL loading is only available on Windows 10 and above.
++  if (base::win::GetVersion() < base::win::Version::WIN10)
++    return false;
+   base::FilePath exe_path;
+   if (!base::PathService::Get(base::FILE_EXE, &exe_path)) {
+     return false;
+diff --git a/chrome/browser/net/stub_resolver_config_reader.cc b/chrome/browser/net/stub_resolver_config_reader.cc
+--- a/chrome/browser/net/stub_resolver_config_reader.cc
++++ b/chrome/browser/net/stub_resolver_config_reader.cc
+@@ -57,7 +57,18 @@ namespace {
+ 
+ #if BUILDFLAG(IS_WIN)
+ bool ShouldDisableDohForWindowsParentalControls() {
+-  return GetWinParentalControls().web_filter;
++  const WinParentalControls& parental_controls = GetWinParentalControls();
++  if (parental_controls.web_filter)
++    return true;
++
++  // Some versions before Windows 8 may not fully support |web_filter|, so
++  // conservatively disable doh for any recognized parental controls.
++  if (parental_controls.any_restrictions &&
++    base::win::GetVersion() < base::win::Version::WIN8) {
++    return true;
++  }
++
++  return false;
+ }
+ 
+ // Defines the base::Feature for controlling the ZTDNS check.

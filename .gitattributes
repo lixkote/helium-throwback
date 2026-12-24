@@ -1,1 +1,3 @@
 *.patch linguist-language=C++
+# crlf breaks patches
+*.patch -text

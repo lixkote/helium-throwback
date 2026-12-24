@@ -1,0 +1,110 @@
+# revert: Migrate from CRITICAL_SECTION to SRWLOCK
+# rework 7a8a904bfdf23bb8cacba471718bc09a0d9a3175
+
+diff --git a/base/synchronization/condition_variable.h b/base/synchronization/condition_variable.h
+--- a/base/synchronization/condition_variable.h
++++ b/base/synchronization/condition_variable.h
+@@ -118,7 +118,7 @@ class BASE_EXPORT ConditionVariable {
+  private:
+ #if BUILDFLAG(IS_WIN)
+   CHROME_CONDITION_VARIABLE cv_;
+-  const raw_ptr<CHROME_SRWLOCK> srwlock_;
++  char const crit_sec_[100];
+ #elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA)
+   pthread_cond_t condition_;
+   raw_ptr<pthread_mutex_t> user_mutex_;
+diff --git a/base/synchronization/condition_variable_win.cc b/base/synchronization/condition_variable_win.cc
+--- a/base/synchronization/condition_variable_win.cc
++++ b/base/synchronization/condition_variable_win.cc
+@@ -17,7 +17,7 @@
+ namespace base {
+ 
+ ConditionVariable::ConditionVariable(Lock* user_lock)
+-    : srwlock_(user_lock->lock_.native_handle())
++    : crit_sec_(user_lock->lock_.native_handle())
+ #if EXPENSIVE_DCHECKS_ARE_ON()
+       ,
+       user_lock_(user_lock)
+@@ -49,7 +49,7 @@ void ConditionVariable::TimedWait(TimeDelta max_time,
+ #endif
+ 
+   if (!SleepConditionVariableSRW(reinterpret_cast<PCONDITION_VARIABLE>(&cv_),
+-                                 reinterpret_cast<PSRWLOCK>(srwlock_.get()),
++                                 reinterpret_cast<PCRITICAL_SECTION>(crit_sec_),
+                                  timeout, 0)) {
+     // On failure, we only expect the CV to timeout. Any other error value means
+     // that we've unexpectedly woken up.
+diff --git a/base/synchronization/lock_impl.h b/base/synchronization/lock_impl.h
+--- a/base/synchronization/lock_impl.h
++++ b/base/synchronization/lock_impl.h
+@@ -62,9 +62,10 @@ class BASE_EXPORT LockImpl {
+   friend class base::win::internal::ScopedHandleVerifier;
+ 
+ #if BUILDFLAG(IS_WIN)
+-  using NativeHandle = CHROME_SRWLOCK;
++public:
++  typedef char NativeHandle[100];
+ #elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA)
+-  using NativeHandle = pthread_mutex_t;
++  typedef pthread_mutex_t NativeHandle;
+ #endif
+ 
+   LockImpl();
+@@ -123,12 +124,12 @@ inline void LockImpl::Lock(const LockMetricTagList& tags) {
+ 
+ #if BUILDFLAG(IS_WIN)
+ bool LockImpl::Try() {
+-  return !!::TryAcquireSRWLockExclusive(
+-      reinterpret_cast<PSRWLOCK>(&native_handle_));
++  return !!::TryEnterCriticalSection(
++      reinterpret_cast<PCRITICAL_SECTION>(&native_handle_));
+ }
+ 
+ void LockImpl::Unlock() {
+-  ::ReleaseSRWLockExclusive(reinterpret_cast<PSRWLOCK>(&native_handle_));
++  ::LeaveCriticalSection(reinterpret_cast<PCRITICAL_SECTION>(&native_handle_));
+ }
+ 
+ #elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA)
+diff --git a/base/synchronization/lock_impl_win.cc b/base/synchronization/lock_impl_win.cc
+--- a/base/synchronization/lock_impl_win.cc
++++ b/base/synchronization/lock_impl_win.cc
+@@ -11,13 +11,19 @@
+ namespace base {
+ namespace internal {
+ 
+-LockImpl::LockImpl() : native_handle_(SRWLOCK_INIT) {}
++LockImpl::LockImpl() {
++  // The second parameter is the spin count, for short-held locks it avoid the
++  // contending thread from going to sleep which helps performance greatly.
++  ::InitializeCriticalSectionAndSpinCount(reinterpret_cast<PCRITICAL_SECTION>(&native_handle_), 2000);
++}
+ 
+-LockImpl::~LockImpl() = default;
++LockImpl::~LockImpl() {
++  ::DeleteCriticalSection(reinterpret_cast<PCRITICAL_SECTION>(&native_handle_));
++}
+ 
+ void LockImpl::LockInternal(const LockMetricTagList& tags) {
+   LockMetricsRecorder::ScopedLockAcquisitionTimer timer(tags);
+-  ::AcquireSRWLockExclusive(reinterpret_cast<PSRWLOCK>(&native_handle_));
++  ::EnterCriticalSection(reinterpret_cast<PCRITICAL_SECTION>(&native_handle_));
+ }
+ 
+ }  // namespace internal
+diff --git a/base/win/windows_types.h b/base/win/windows_types.h
+--- a/base/win/windows_types.h
++++ b/base/win/windows_types.h
+@@ -300,6 +300,12 @@ WINBASEAPI _Releases_exclusive_lock_(*SRWLock) VOID WINAPI
+     ReleaseSRWLockExclusive(_Inout_ PSRWLOCK SRWLock);
+ WINBASEAPI BOOLEAN WINAPI TryAcquireSRWLockExclusive(_Inout_ PSRWLOCK SRWLock);
+ 
++typedef struct _RTL_CRITICAL_SECTION *PCRITICAL_SECTION;
++typedef struct _RTL_CRITICAL_SECTION *LPCRITICAL_SECTION;
++
++WINBASEAPI VOID WINAPI LeaveCriticalSection(_Inout_ LPCRITICAL_SECTION lpCriticalSection);
++WINBASEAPI BOOL WINAPI TryEnterCriticalSection(_Inout_ LPCRITICAL_SECTION lpCriticalSection);
++
+ // Needed to support protobuf's GetMessage macro magic.
+ WINUSERAPI BOOL WINAPI GetMessageW(_Out_ LPMSG lpMsg,
+                                    _In_opt_ HWND hWnd,

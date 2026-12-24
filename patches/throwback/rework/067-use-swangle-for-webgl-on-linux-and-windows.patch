@@ -1,0 +1,37 @@
+# revert: Use SwANGLE for WebGL on Linux and Windows
+# rework afe6fcac77022cb00b9f41e637d618c43bacbc3f
+
+diff --git a/content/browser/gpu/gpu_data_manager_impl_private.cc b/content/browser/gpu/gpu_data_manager_impl_private.cc
+--- a/content/browser/gpu/gpu_data_manager_impl_private.cc
++++ b/content/browser/gpu/gpu_data_manager_impl_private.cc
+@@ -1260,11 +1260,9 @@ void GpuDataManagerImplPrivate::AppendGpuCommandLine(
+       use_gl = browser_command_line->GetSwitchValueASCII(switches::kUseGL);
+       break;
+     case gpu::GpuMode::SOFTWARE_GL: {
++      // This setting makes WebGL run on legacy SwiftShader GL when true and
++      // SwANGLE when false.
+       bool legacy_software_gl = true;
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+-      // This setting makes WebGL run on SwANGLE instead of SwiftShader GL.
+-      legacy_software_gl = false;
+-#endif
+       gl::SetSoftwareWebGLCommandLineSwitches(command_line, legacy_software_gl);
+     } break;
+     default:
+diff --git a/gpu/config/gpu_util.cc b/gpu/config/gpu_util.cc
+--- a/gpu/config/gpu_util.cc
++++ b/gpu/config/gpu_util.cc
+@@ -991,11 +991,9 @@ bool EnableSwiftShaderIfNeeded(base::CommandLine* command_line,
+           kGpuFeatureStatusEnabled ||
+       gpu_feature_info.status_values[GPU_FEATURE_TYPE_ACCELERATED_GL] !=
+           kGpuFeatureStatusEnabled) {
++    // This setting makes WebGL run on legacy SwiftShader GL when true and
++    // SwANGLE when false.
+     bool legacy_software_gl = true;
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+-    // This setting makes WebGL run on SwANGLE instead of SwiftShader GL.
+-    legacy_software_gl = false;
+-#endif
+     gl::SetSoftwareWebGLCommandLineSwitches(command_line, legacy_software_gl);
+     return true;
+   }

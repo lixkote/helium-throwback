@@ -1,0 +1,69 @@
+# revert: Require SSE3 on x86 platforms.
+# rework 5bb2864fdd57e45c84459520234b37a01e7a015a
+
+diff --git a/build/config/compiler_cpu_abi.gn b/build/config/compiler_cpu_abi.gn
+--- a/build/config/compiler_cpu_abi.gn
++++ b/build/config/compiler_cpu_abi.gn
+@@ -55,7 +55,6 @@ if ((is_posix && !is_apple) || is_fuchsia) {
+       cpu_abi_cflags += [ "-m64" ]
+       cpu_abi_ldflags += [ "-m64" ]
+     }
+-    cpu_abi_cflags += [ "-msse3" ]
+     if (target_os == "chromeos" && cros_target_cpu_arch != "" &&
+         is_a_target_toolchain) {
+       cpu_abi_cflags += [ "-march=$cros_target_cpu_arch" ]
+@@ -70,8 +69,9 @@ if ((is_posix && !is_apple) || is_fuchsia) {
+       cpu_abi_ldflags += [ "-m32" ]
+     }
+     cpu_abi_cflags += [
++          "-msse2",
+       "-mfpmath=sse",
+-      "-msse3",
++          "-mmmx",
+     ]
+   } else if (current_cpu == "arm") {
+     if (is_clang && !is_android && !is_chromeos_device) {
+diff --git a/build/config/win/BUILD.gn b/build/config/win/BUILD.gn
+--- a/build/config/win/BUILD.gn
++++ b/build/config/win/BUILD.gn
+@@ -116,13 +116,6 @@ config("compiler") {
+       assert(false, "unknown current_cpu " + current_cpu)
+     }
+ 
+-    # Chrome currently requires SSE3. Clang supports targeting any Intel
+-    # microarchitecture. MSVC only supports a subset of architectures, and the
+-    # next step after SSE2 will be AVX.
+-    if (current_cpu == "x86" || current_cpu == "x64") {
+-      cflags += [ "-msse3" ]
+-    }
+-
+     # Enable ANSI escape codes if something emulating them is around (cmd.exe
+     # doesn't understand ANSI escape codes by default). Make sure to not enable
+     # this if remoteexec is in use, because this will lower cache hits.
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -441,6 +441,11 @@ if (is_win) {
+       deps += [ "//ui/compositor" ]
+     }
+ 
++    if (current_cpu == "x86") {
++      # Don"t set an x64 base address (to avoid breaking HE-ASLR).
++      ldflags = [ "/BASE:0x12000000" ]
++    }
++
+     if (is_chrome_for_testing) {
+       deps += [ "//chrome/browser/chrome_for_testing:browser" ]
+     }
+diff --git a/chrome/installer/setup/setup_util.cc b/chrome/installer/setup/setup_util.cc
+--- a/chrome/installer/setup/setup_util.cc
++++ b/chrome/installer/setup/setup_util.cc
+@@ -289,7 +289,7 @@ bool ContainsUnsupportedSwitch(const base::CommandLine& cmd_line) {
+ 
+ bool IsProcessorSupported() {
+ #if defined(ARCH_CPU_X86_FAMILY)
+-  return base::CPU().has_sse3();
++  return base::CPU().has_sse2();
+ #elif defined(ARCH_CPU_ARM64)
+   return true;
+ #else

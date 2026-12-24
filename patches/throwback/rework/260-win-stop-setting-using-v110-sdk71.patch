@@ -1,0 +1,17 @@
+# revert: win: Stop setting _USING_V110_SDK71_.
+# rework 69cb0173e70c3c29fa86982f19ec64b4a8396ceb
+
+diff --git a/build/config/win/BUILD.gn b/build/config/win/BUILD.gn
+--- a/build/config/win/BUILD.gn
++++ b/build/config/win/BUILD.gn
+@@ -250,6 +250,10 @@ config("runtime_library") {
+     "_SECURE_ATL",
+   ]
+ 
++  # This is required for ATL to use XP-safe versions of its functions.
++  # TODO(thakis): We no longer support XP; try removing this.
++  defines += [ "_USING_V110_SDK71_" ]
++
+   if (current_os == "winuwp") {
+     # When targeting Windows Runtime, certain compiler/linker flags are
+     # necessary.

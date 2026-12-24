@@ -1,0 +1,15 @@
+# revert: Remove base::win::GetNonClientMetrics
+# rework 997ed997e3338bc2cde828b9d3617aeeba1f586f
+
+diff --git a/ui/gfx/system_fonts_win.cc b/ui/gfx/system_fonts_win.cc
+--- a/ui/gfx/system_fonts_win.cc
++++ b/ui/gfx/system_fonts_win.cc
+@@ -145,7 +145,7 @@ class SystemFonts {
+     TRACE_EVENT0("fonts", "gfx::SystemFonts::Initialize");
+ 
+     NONCLIENTMETRICS metrics = {};
+-    metrics.cbSize = sizeof(metrics);
++    metrics.cbSize = sizeof(metrics) - sizeof(metrics.iPaddedBorderWidth);
+     const bool success = !!SystemParametersInfo(SPI_GETNONCLIENTMETRICS,
+                                                 metrics.cbSize, &metrics, 0);
+     DCHECK(success);

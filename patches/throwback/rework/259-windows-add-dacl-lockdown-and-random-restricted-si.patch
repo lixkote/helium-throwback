@@ -1,0 +1,18 @@
+# revert: [Windows] Add DACL lockdown and Random Restricted SID for GPU process.
+# rework a670e7a23fbebbb27b0ae63880987d7f59661f22
+
+diff --git a/sandbox/policy/win/sandbox_win.cc b/sandbox/policy/win/sandbox_win.cc
+--- a/sandbox/policy/win/sandbox_win.cc
++++ b/sandbox/policy/win/sandbox_win.cc
+@@ -625,11 +625,6 @@ ResultCode GenerateConfigForSandboxedProcess(const base::CommandLine& cmd_line,
+     return result;
+   }
+ 
+-  if (sandbox_type == Sandbox::kGpu) {
+-    config->SetLockdownDefaultDacl();
+-    config->AddRestrictingRandomSid();
+-  }
+-
+   CHECK_EQ(AddGenericConfig(config), SBOX_ALL_OK);
+ 
+   std::string appcontainer_id;

@@ -1,0 +1,26 @@
+# revert: Switch to PSAPI_VERSION=2 to avoid having to load psapi.dll
+# rework 5dc8c450e4ac2c18d3abd6d75730ff6a35fc2ccc
+
+diff --git a/build/config/BUILD.gn b/build/config/BUILD.gn
+--- a/build/config/BUILD.gn
++++ b/build/config/BUILD.gn
+@@ -165,6 +165,7 @@ config("default_libs") {
+       "odbc32.lib",
+       "odbccp32.lib",
+       "oleaut32.lib",
++      "psapi.lib",
+       "shell32.lib",
+       "shlwapi.lib",
+       "user32.lib",
+diff --git a/build/config/win/BUILD.gn b/build/config/win/BUILD.gn
+--- a/build/config/win/BUILD.gn
++++ b/build/config/win/BUILD.gn
+@@ -245,7 +245,7 @@ config("runtime_library") {
+     "_ATL_NO_OPENGL",
+     "_WINDOWS",
+     "CERT_CHAIN_PARA_HAS_EXTRA_FIELDS",
+-    "PSAPI_VERSION=2",
++    "PSAPI_VERSION=1",
+     "WIN32",
+     "_SECURE_ATL",
+   ]

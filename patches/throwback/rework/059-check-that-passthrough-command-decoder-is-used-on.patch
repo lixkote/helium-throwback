@@ -1,0 +1,46 @@
+# revert: CHECK that passthrough command decoder is used on launched platforms
+# rework 041cb248e818823caaaabc67db92b16499d0416d
+
+diff --git a/gpu/command_buffer/service/gles2_cmd_decoder.cc b/gpu/command_buffer/service/gles2_cmd_decoder.cc
+--- a/gpu/command_buffer/service/gles2_cmd_decoder.cc
++++ b/gpu/command_buffer/service/gles2_cmd_decoder.cc
+@@ -3070,13 +3070,8 @@ std::unique_ptr<GLES2Decoder> GLES2Decoder::Create(
+         client, command_buffer_service, outputter, group);
+   }
+ 
+-// Allow linux to run fuzzers.
+-#if BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER) || BUILDFLAG(IS_LINUX)
+   return std::make_unique<GLES2DecoderImpl>(client, command_buffer_service,
+                                             outputter, group);
+-#else
+-  LOG(FATAL) << "Validating command decoder is not supported.";
+-#endif
+ }
+ 
+ GLES2DecoderImpl::GLES2DecoderImpl(
+diff --git a/gpu/ipc/service/gpu_init.cc b/gpu/ipc/service/gpu_init.cc
+--- a/gpu/ipc/service/gpu_init.cc
++++ b/gpu/ipc/service/gpu_init.cc
+@@ -603,9 +603,8 @@ bool GpuInitLegacy::InitializeAndStartSandbox(
+ 
+   auto impl = gl::GetGLImplementationParts();
+   bool gl_disabled = impl == gl::kGLImplementationDisabled;
+-
+-#if BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
+   bool is_swangle = impl == gl::ANGLEImplementation::kSwiftShader;
++
+   // Compute passthrough decoder status before ComputeGpuFeatureInfo below.
+   // Do this after GL is initialized so extensions can be queried.
+   // Using SwANGLE forces the passthrough command decoder.
+@@ -627,11 +626,6 @@ bool GpuInitLegacy::InitializeAndStartSandbox(
+   }
+   gpu_preferences_.use_passthrough_cmd_decoder =
+       gpu_info_.passthrough_cmd_decoder;
+-#else
+-  // Use passthrough command decoder if validating was not compiled.
+-  gpu_info_.passthrough_cmd_decoder = true;
+-  gpu_preferences_.use_passthrough_cmd_decoder = true;
+-#endif  // BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   // TODO(b/233238923): While passthrough is rolling out on CrOS, it's useful

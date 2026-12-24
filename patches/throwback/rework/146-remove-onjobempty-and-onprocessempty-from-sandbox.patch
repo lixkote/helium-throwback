@@ -1,0 +1,88 @@
+# revert: remove OnJobEmpty and OnProcessEmpty from sandbox policy
+# rework 0da61a42f2556375cc91c2cbd15d2a7e904b0569
+
+diff --git a/sandbox/win/src/broker_services.cc b/sandbox/win/src/broker_services.cc
+--- a/sandbox/win/src/broker_services.cc
++++ b/sandbox/win/src/broker_services.cc
+@@ -86,6 +86,7 @@ struct JobTracker {
+     // As if TerminateProcess() was called for all associated processes.
+     // Handles are still valid.
+     ::TerminateJobObject(policy->GetJobHandle(), sandbox::SBOX_ALL_OK);
++    policy->OnJobEmpty();
+   }
+ 
+   std::unique_ptr<sandbox::PolicyBase> policy;
+diff --git a/sandbox/win/src/sandbox_policy_base.cc b/sandbox/win/src/sandbox_policy_base.cc
+--- a/sandbox/win/src/sandbox_policy_base.cc
++++ b/sandbox/win/src/sandbox_policy_base.cc
+@@ -497,11 +497,7 @@ PolicyBase::PolicyBase(std::string_view tag)
+       dispatcher_(nullptr),
+       job_() {}
+ 
+-PolicyBase::~PolicyBase() {
+-  // Ensure this is cleared before other members - this terminates the process
+-  // if it hasn't already finished.
+-  target_.reset();
+-}
++PolicyBase::~PolicyBase() {}
+ 
+ TargetConfig* PolicyBase::GetConfig() {
+   return config();
+@@ -721,6 +717,18 @@ ResultCode PolicyBase::InitProcess(HANDLE process_handle,
+   return SBOX_ALL_OK;
+ }
+ 
++// Can only be called if a job was associated with this policy.
++bool PolicyBase::OnJobEmpty() {
++  target_.reset();
++  return true;
++}
++
++bool PolicyBase::OnProcessFinished(DWORD process_id) {
++  if (target_->ProcessId() == process_id)
++    target_.reset();
++  return true;
++}
++
+ EvalResult PolicyBase::EvalPolicy(IpcTag service,
+                                   CountedParameterSetBase* params) {
+   PolicyGlobal* policy = config()->policy();
+diff --git a/sandbox/win/src/sandbox_policy_base.h b/sandbox/win/src/sandbox_policy_base.h
+--- a/sandbox/win/src/sandbox_policy_base.h
++++ b/sandbox/win/src/sandbox_policy_base.h
+@@ -221,6 +221,14 @@ class PolicyBase final : public TargetPolicy {
+                          ThreadPool* thread_pool,
+                          DWORD& last_error);
+ 
++  // Called when there are no more active processes in the policy's Job.
++  // If a process is not in a job, call OnProcessFinished().
++  bool OnJobEmpty();
++
++  // Called when a process no longer needs to be tracked. Processes in jobs
++  // should be notified via OnJobEmpty instead.
++  bool OnProcessFinished(DWORD process_id);
++
+   EvalResult EvalPolicy(IpcTag service, CountedParameterSetBase* params);
+ 
+   HANDLE GetStdoutHandle();
+@@ -258,6 +266,8 @@ class PolicyBase final : public TargetPolicy {
+   // Returns nullopt if no data has been set, or a view into the data.
+   std::optional<base::span<const uint8_t>> delegate_data_span();
+ 
++  // The policy takes ownership of a target as it is applied to it.
++  std::unique_ptr<TargetProcess> target_;
+   // The user-defined global policy settings.
+   HANDLE stdout_handle_;
+   HANDLE stderr_handle_;
+@@ -270,10 +280,8 @@ class PolicyBase final : public TargetPolicy {
+   // This list contains handles other than the stderr/stdout handles which are
+   // shared with the target at times.
+   base::HandlesToInheritVector handles_to_share_;
+-  Job job_;
+ 
+-  // The policy takes ownership of a target as it is applied to it.
+-  std::unique_ptr<TargetProcess> target_;
++  Job job_;
+ };
+ 
+ }  // namespace sandbox

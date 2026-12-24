@@ -1,0 +1,33 @@
+# revert: Settings: Remove obsolete 'isWindows10OrNewer' flag and related code.
+# rework b0a01699f91e8692b6e38ae08ca1bd8ca7aa4b4b
+
+diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
+--- a/chrome/browser/resources/settings/route.ts
++++ b/chrome/browser/resources/settings/route.ts
+@@ -300,6 +300,12 @@ function createRoutes(): SettingsRoutes {
+     // <if expr="is_linux">
+     r.CAPTIONS = r.ACCESSIBILITY.createChild('/captions');
+     // </if>
++    // <if expr="is_win">
++    if (!loadTimeData.getBoolean('isWindows10OrNewer')) {
++      r.CAPTIONS = r.ACCESSIBILITY.createChild('/captions');
++    }
++    // </if>
++
+   }
+ 
+   if (isSettingsRefresh2026Enabled && visibility.general !== false) {
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -832,6 +832,10 @@ void AddClearBrowsingDataStrings(content::WebUIDataSource* html_source,
+                                   ->IsClearPrimaryAccountAllowed());
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+ 
++#if BUILDFLAG(IS_WIN)
++  html_source->AddBoolean("isWindows10OrNewer", true);
++#endif
++
+   html_source->AddBoolean(
+       "showDeleteSkillsDataType",
+       skills::SkillsServiceFactory::GetForProfile(profile) != nullptr);

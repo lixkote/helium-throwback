@@ -1,0 +1,147 @@
+# revert: win7dep: remove Win7/8 code from services/*
+# rework 36b5c3f874c11abf1fc87db26eb00790598840eb
+
+diff --git a/media/mojo/services/gpu_mojo_media_client_win.cc b/media/mojo/services/gpu_mojo_media_client_win.cc
+--- a/media/mojo/services/gpu_mojo_media_client_win.cc
++++ b/media/mojo/services/gpu_mojo_media_client_win.cc
+@@ -30,6 +30,13 @@
+ #include "media/gpu/windows/d3d_video_decoder.h"
+ #include "media/gpu/windows/mf_audio_encoder.h"
+ 
++namespace {
++bool ShouldUseD3D11VideoDecoder(
++    const gpu::GpuDriverBugWorkarounds& gpu_workarounds) {
++  return !gpu_workarounds.disable_d3d11_video_decoder;
++}
++}  // namespace
++
+ namespace media {
+ 
+ class GpuMojoMediaClientWin final : public GpuMojoMediaClient {
+@@ -48,7 +55,7 @@ class GpuMojoMediaClientWin final : public GpuMojoMediaClient {
+  protected:
+   std::unique_ptr<VideoDecoder> CreatePlatformVideoDecoder(
+       VideoDecoderTraits& traits) final {
+-    if (gpu_workarounds_.disable_d3d11_video_decoder) {
++  if (!ShouldUseD3D11VideoDecoder(gpu_workarounds_)) {
+       return nullptr;
+     }
+ 
+@@ -116,7 +123,7 @@ class GpuMojoMediaClientWin final : public GpuMojoMediaClient {
+     if (gpu_preferences_.disable_accelerated_video_decode) {
+       return supported_configs;
+     }
+-    if (!gpu_workarounds_.disable_d3d11_video_decoder) {
++    if (ShouldUseD3D11VideoDecoder(gpu_workarounds_)) {
+       supported_configs = D3DVideoDecoder::GetSupportedVideoDecoderConfigs(
+           gpu_workarounds_, GetD3DDeviceCallback());
+     }
+diff --git a/services/device/wake_lock/power_save_blocker/power_save_blocker_win.cc b/services/device/wake_lock/power_save_blocker/power_save_blocker_win.cc
+--- a/services/device/wake_lock/power_save_blocker/power_save_blocker_win.cc
++++ b/services/device/wake_lock/power_save_blocker/power_save_blocker_win.cc
+@@ -20,6 +20,11 @@ namespace {
+ 
+ HANDLE CreatePowerRequest(POWER_REQUEST_TYPE type,
+                           const std::string& description) {
++  if (type == PowerRequestExecutionRequired &&
++      base::win::GetVersion() == base::win::Version::WIN7) {
++    return INVALID_HANDLE_VALUE;
++  }
++
+   std::wstring wide_description = base::ASCIIToWide(description);
+   REASON_CONTEXT context = {0};
+   context.Version = POWER_REQUEST_CONTEXT_VERSION;
+@@ -46,6 +51,11 @@ void DeletePowerRequest(POWER_REQUEST_TYPE type, HANDLE handle) {
+     return;
+   }
+ 
++  if (type == PowerRequestExecutionRequired &&
++      base::win::GetVersion() == base::win::Version::WIN7) {
++    return;
++  }
++
+   BOOL success = ::PowerClearRequest(request_handle.Get(), type);
+   DCHECK(success);
+ }
+@@ -107,6 +117,9 @@ POWER_REQUEST_TYPE PowerSaveBlocker::Delegate::RequestType() {
+       type_ == mojom::WakeLockType::kPreventDisplaySleepAllowDimming)
+     return PowerRequestDisplayRequired;
+ 
++  if (base::win::GetVersion() == base::win::Version::WIN7)
++    return PowerRequestSystemRequired;
++
+   return PowerRequestExecutionRequired;
+ }
+ 
+diff --git a/services/shape_detection/face_detection_provider_win.cc b/services/shape_detection/face_detection_provider_win.cc
+--- a/services/shape_detection/face_detection_provider_win.cc
++++ b/services/shape_detection/face_detection_provider_win.cc
+@@ -12,6 +12,7 @@
+ #include "base/win/core_winrt_util.h"
+ #include "base/win/post_async_results.h"
+ #include "base/win/scoped_hstring.h"
++#include "base/win/windows_version.h"
+ #include "mojo/public/cpp/bindings/pending_receiver.h"
+ #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+ 
+@@ -49,6 +50,11 @@ BitmapPixelFormat GetPreferredPixelFormat(IFaceDetectorStatics* factory) {
+ void FaceDetectionProviderWin::CreateFaceDetection(
+     mojo::PendingReceiver<shape_detection::mojom::FaceDetection> receiver,
+     shape_detection::mojom::FaceDetectorOptionsPtr options) {
++  // FaceDetector class is only available in Win 10 onwards (v10.0.10240.0).
++  if (base::win::GetVersion() < base::win::Version::WIN10) {
++    DVLOG(1) << "FaceDetector not supported before Windows 10";
++    return;
++  }
+   // Loads functions dynamically at runtime to prevent library dependencies.
+   if (!(base::win::ResolveCoreWinRTDelayload() &&
+         ScopedHString::ResolveCoreWinRTStringDelayload())) {
+diff --git a/services/shape_detection/text_detection_impl_win.cc b/services/shape_detection/text_detection_impl_win.cc
+--- a/services/shape_detection/text_detection_impl_win.cc
++++ b/services/shape_detection/text_detection_impl_win.cc
+@@ -14,6 +14,7 @@
+ #include "base/win/core_winrt_util.h"
+ #include "base/win/post_async_results.h"
+ #include "base/win/scoped_hstring.h"
++#include "base/win/windows_version.h"
+ #include "mojo/public/cpp/bindings/pending_receiver.h"
+ #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+ #include "services/shape_detection/detection_utils_win.h"
+@@ -42,6 +43,15 @@ using Microsoft::WRL::ComPtr;
+ // static
+ void TextDetectionImpl::Create(
+     mojo::PendingReceiver<mojom::TextDetection> receiver) {
++  // OcrEngine class is only available in Win 10 onwards (v10.0.10240.0) that
++  // documents in
++  // https://docs.microsoft.com/en-us/uwp/api/windows.media.ocr.ocrengine.
++  if (base::win::GetVersion() < base::win::Version::WIN10) {
++    DVLOG(1) << "Optical character recognition not supported before Windows 10";
++    return;
++  }
++  DCHECK_GE(base::win::OSInfo::GetInstance()->version_number().build, 10240u);
++
+   // Loads functions dynamically at runtime to prevent library dependencies.
+   if (!(base::win::ResolveCoreWinRTDelayload() &&
+         ScopedHString::ResolveCoreWinRTStringDelayload())) {
+diff --git a/services/shape_detection/text_detection_impl_win_unittest.cc b/services/shape_detection/text_detection_impl_win_unittest.cc
+--- a/services/shape_detection/text_detection_impl_win_unittest.cc
++++ b/services/shape_detection/text_detection_impl_win_unittest.cc
+@@ -13,6 +13,7 @@
+ #include "base/run_loop.h"
+ #include "base/test/task_environment.h"
+ #include "base/win/scoped_com_initializer.h"
++#include "base/win/windows_version.h"
+ #include "mojo/public/cpp/bindings/remote.h"
+ #include "services/shape_detection/public/mojom/textdetection.mojom.h"
+ #include "services/shape_detection/text_detection_impl.h"
+@@ -54,6 +55,10 @@ class TextDetectionImplWinTest : public testing::Test {
+ };
+ 
+ TEST_F(TextDetectionImplWinTest, ScanOnce) {
++  // OCR not supported before Windows 10
++  if (base::win::GetVersion() < base::win::Version::WIN10)
++    return;
++
+   mojo::Remote<mojom::TextDetection> text_service;
+   TextDetectionImpl::Create(text_service.BindNewPipeAndPassReceiver());
+ 

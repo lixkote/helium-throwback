@@ -1,0 +1,119 @@
+# revert: Remove JobLevel::kNone
+# rework 3b15eb42f8c3df8dd4d51da3aba244755bc8f5ef
+
+diff --git a/sandbox/win/src/broker_services.cc b/sandbox/win/src/broker_services.cc
+--- a/sandbox/win/src/broker_services.cc
++++ b/sandbox/win/src/broker_services.cc
+@@ -654,9 +654,6 @@ BrokerServicesBase::PreSpawnTarget(PolicyBase* policy_base) {
+     startup_info->SetAppContainer(container);
+   }
+ 
+-  // TODO(crbug.com/1428756) remove all calls to HasJob in follow-up CLs.
+-  DCHECK(policy_base->HasJob());
+-
+   if (policy_base->HasJob())
+     startup_info->AddJobToAssociate(policy_base->GetJobHandle());
+ 
+diff --git a/sandbox/win/src/job.cc b/sandbox/win/src/job.cc
+--- a/sandbox/win/src/job.cc
++++ b/sandbox/win/src/job.cc
+@@ -65,6 +65,9 @@ DWORD Job::Init(JobLevel security_level,
+           JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+       break;
+     }
++    case JobLevel::kNone: {
++      return ERROR_BAD_ARGUMENTS;
++    }
+   }
+ 
+   if (!::SetInformationJobObject(job_handle_.get(),
+diff --git a/sandbox/win/src/job_unittest.cc b/sandbox/win/src/job_unittest.cc
+--- a/sandbox/win/src/job_unittest.cc
++++ b/sandbox/win/src/job_unittest.cc
+@@ -93,6 +93,11 @@ TEST(JobTest, SecurityLevel) {
+   Job job_unprotected;
+   ASSERT_EQ(static_cast<DWORD>(ERROR_SUCCESS),
+             job_unprotected.Init(JobLevel::kUnprotected, 0, 0));
++
++  // JobLevel::kNone means we run without a job object so Init should fail.
++  Job job_none;
++  ASSERT_EQ(static_cast<DWORD>(ERROR_BAD_ARGUMENTS),
++            job_none.Init(JobLevel::kNone, 0, 0));
+ }
+ 
+ }  // namespace sandbox
+diff --git a/sandbox/win/src/sandbox_policy_base.cc b/sandbox/win/src/sandbox_policy_base.cc
+--- a/sandbox/win/src/sandbox_policy_base.cc
++++ b/sandbox/win/src/sandbox_policy_base.cc
+@@ -420,6 +420,9 @@ TokenLevel ConfigBase::GetLockdownTokenLevel() const {
+ }
+ 
+ ResultCode ConfigBase::SetJobLevel(JobLevel job_level, uint32_t ui_exceptions) {
++  if (memory_limit_ && job_level == JobLevel::kNone) {
++    return SBOX_ERROR_BAD_PARAMS;
++  }
+   job_level_ = job_level;
+   ui_exceptions_ = ui_exceptions;
+   return SBOX_ALL_OK;
+@@ -555,6 +558,9 @@ ResultCode PolicyBase::InitJob() {
+   if (job_.IsValid())
+     return SBOX_ERROR_BAD_PARAMS;
+ 
++  if (config()->GetJobLevel() == JobLevel::kNone)
++    return SBOX_ALL_OK;
++
+   // Create the Windows job object.
+   DWORD result = job_.Init(config()->GetJobLevel(), config()->ui_exceptions(),
+                            config()->memory_limit());
+diff --git a/sandbox/win/src/sandbox_policy_diagnostic.cc b/sandbox/win/src/sandbox_policy_diagnostic.cc
+--- a/sandbox/win/src/sandbox_policy_diagnostic.cc
++++ b/sandbox/win/src/sandbox_policy_diagnostic.cc
+@@ -94,6 +94,8 @@ std::string GetJobLevelInEnglish(JobLevel job) {
+       return "Interactive";
+     case JobLevel::kUnprotected:
+       return "Unprotected";
++    case JobLevel::kNone:
++      return "None";
+   }
+   NOTREACHED();
+ }
+diff --git a/sandbox/win/src/sandbox_policy_diagnostic.h b/sandbox/win/src/sandbox_policy_diagnostic.h
+--- a/sandbox/win/src/sandbox_policy_diagnostic.h
++++ b/sandbox/win/src/sandbox_policy_diagnostic.h
+@@ -53,7 +53,7 @@ class PolicyDiagnostic final : public PolicyInfo {
+   mutable std::optional<std::string> json_string_;
+   uint32_t process_id_;
+   TokenLevel lockdown_level_ = USER_LAST;
+-  JobLevel job_level_ = JobLevel::kUnprotected;
++  JobLevel job_level_ = JobLevel::kNone;
+   IntegrityLevel desired_integrity_level_ = INTEGRITY_LEVEL_LAST;
+   MitigationFlags desired_mitigations_ = 0;
+   std::optional<base::win::Sid> app_container_sid_;
+diff --git a/sandbox/win/src/security_level.h b/sandbox/win/src/security_level.h
+--- a/sandbox/win/src/security_level.h
++++ b/sandbox/win/src/security_level.h
+@@ -95,6 +95,9 @@ enum TokenLevel {
+ //  JobLevel        |General                            |Quota               |
+ //                  |restrictions                       |restrictions        |
+ // -----------------|---------------------------------- |--------------------|
++// kNone            | No job is assigned to the         | None               |
++//                  | sandboxed process.                |                    |
++// -----------------|---------------------------------- |--------------------|
+ // kUnprotected     | None                              | *Kill on Job close.|
+ // -----------------|---------------------------------- |--------------------|
+ // kInteractive     | *Forbid system-wide changes using |                    |
+@@ -120,7 +123,13 @@ enum TokenLevel {
+ // In the context of the above table, 'user handles' refers to the handles of
+ // windows, bitmaps, menus, etc. Files, treads and registry handles are kernel
+ // handles and are not affected by the job level settings.
+-enum class JobLevel { kLockdown = 0, kLimitedUser, kInteractive, kUnprotected };
++enum class JobLevel {
++  kLockdown = 0,
++  kLimitedUser,
++  kInteractive,
++  kUnprotected,
++  kNone
++};
+ 
+ // These flags correspond to various process-level mitigations (eg. ASLR and
+ // DEP). Most are implemented via UpdateProcThreadAttribute() plus flags for

@@ -1,0 +1,534 @@
+# revert: Fail fast D3D11 QueryInterface calls
+# rework b02e914476cc0359819163489b323c4be3f34ef9
+
+diff --git a/device/vr/openxr/windows/openxr_graphics_binding_d3d11.cc b/device/vr/openxr/windows/openxr_graphics_binding_d3d11.cc
+--- a/device/vr/openxr/windows/openxr_graphics_binding_d3d11.cc
++++ b/device/vr/openxr/windows/openxr_graphics_binding_d3d11.cc
+@@ -142,7 +142,11 @@ void OpenXrGraphicsBindingD3D11::CreateSharedImages(
+     Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+     HRESULT hr = swap_chain_info.d3d11_texture->QueryInterface(
+         IID_PPV_ARGS(&dxgi_resource));
+-    CHECK_EQ(hr, S_OK);
++    if (FAILED(hr)) {
++      DLOG(ERROR) << "QueryInterface for IDXGIResource failed with error "
++                  << std::hex << hr;
++      return;
++    }
+ 
+     Microsoft::WRL::ComPtr<ID3D11Texture2D> d3d11_texture;
+     hr = dxgi_resource.As(&d3d11_texture);
+@@ -199,7 +203,13 @@ void OpenXrGraphicsBindingD3D11::CreateSharedImages(
+ 
+       hr = swap_chain_info.d3d11_shared_texture->QueryInterface(
+           IID_PPV_ARGS(&dxgi_resource));
+-      CHECK_EQ(hr, S_OK);
++      if (FAILED(hr)) {
++        DLOG(ERROR) << "QueryInterface for IDXGIResource of shared texture "
++                       "failed with error 0x"
++                    << std::hex << hr;
++        swap_chain_info.d3d11_shared_texture = nullptr;
++        return;
++      }
+ 
+       hr = dxgi_resource->CreateSharedHandle(
+           nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
+diff --git a/device/vr/windows/d3d11_texture_helper.cc b/device/vr/windows/d3d11_texture_helper.cc
+--- a/device/vr/windows/d3d11_texture_helper.cc
++++ b/device/vr/windows/d3d11_texture_helper.cc
+@@ -196,11 +196,17 @@ bool D3D11TextureHelper::CopyToBackBuffer(
+ 
+   Microsoft::WRL::ComPtr<ID3D11Device1> d3d11_device;
+   HRESULT hr = render_state_.d3d11_device_.As(&d3d11_device);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    DLOG(ERROR) << "Failed to get ID3D11Device1.";
++    return false;
++  }
+ 
+   Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+   hr = source->QueryInterface(IID_PPV_ARGS(&dxgi_resource));
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    DLOG(ERROR) << "Failed QueryInterface.";
++    return false;
++  }
+ 
+   Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyed_mutex;
+   hr = dxgi_resource.As(&(keyed_mutex));
+diff --git a/gpu/command_buffer/service/dawn_context_provider.cc b/gpu/command_buffer/service/dawn_context_provider.cc
+--- a/gpu/command_buffer/service/dawn_context_provider.cc
++++ b/gpu/command_buffer/service/dawn_context_provider.cc
+@@ -419,8 +419,10 @@ bool GetANGLED3D11DeviceLUID(LUID* luid) {
+   }
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+-  HRESULT hr = d3d11_device.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  if (!SUCCEEDED(d3d11_device.As(&dxgi_device))) {
++    LOG(ERROR) << "Failed to get IDXGIDevice from ANGLE.";
++    return false;
++  }
+ 
+   Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+   if (!SUCCEEDED(dxgi_device->GetAdapter(&dxgi_adapter))) {
+diff --git a/gpu/command_buffer/service/dxgi_shared_handle_manager.cc b/gpu/command_buffer/service/dxgi_shared_handle_manager.cc
+--- a/gpu/command_buffer/service/dxgi_shared_handle_manager.cc
++++ b/gpu/command_buffer/service/dxgi_shared_handle_manager.cc
+@@ -23,7 +23,11 @@ Microsoft::WRL::ComPtr<ID3D11Texture2D> OpenSharedHandleTexture(
+     HANDLE shared_handle) {
+   Microsoft::WRL::ComPtr<ID3D11Device1> d3d11_device1;
+   HRESULT hr = d3d11_device.As(&d3d11_device1);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    LOG(ERROR) << "Failed to query for ID3D11Device1. Error: "
++               << logging::SystemErrorCodeToString(hr);
++    return nullptr;
++  }
+ 
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> d3d11_texture;
+   hr = d3d11_device1->OpenSharedResource1(shared_handle,
+diff --git a/gpu/command_buffer/service/shared_image/d3d11_image_same_adapter_copy_strategy.cc b/gpu/command_buffer/service/shared_image/d3d11_image_same_adapter_copy_strategy.cc
+--- a/gpu/command_buffer/service/shared_image/d3d11_image_same_adapter_copy_strategy.cc
++++ b/gpu/command_buffer/service/shared_image/d3d11_image_same_adapter_copy_strategy.cc
+@@ -49,7 +49,10 @@ bool D3D11ImageSameAdapterCopyStrategy::CopyD3D11TextureOnSameAdapter(
+   // Get a shared handle to the destination texture.
+   Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+   HRESULT hr = dest_texture->QueryInterface(IID_PPV_ARGS(&dxgi_resource));
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    LOG(ERROR) << "Failed to get DXGI resource. hr=" << std::hex << hr;
++    return false;
++  }
+   HANDLE shared_handle;
+   hr = dxgi_resource->CreateSharedHandle(
+       nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr,
+@@ -63,7 +66,11 @@ bool D3D11ImageSameAdapterCopyStrategy::CopyD3D11TextureOnSameAdapter(
+   // Open the shared handle on the source device.
+   Microsoft::WRL::ComPtr<ID3D11Device1> src_device1;
+   hr = src_device.As(&src_device1);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    LOG(ERROR) << "Failed to query ID3D11Device1 from source device. hr="
++               << std::hex << hr;
++    return false;
++  }
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> opened_texture_on_src;
+   hr = src_device1->OpenSharedResource1(shared_handle,
+                                         IID_PPV_ARGS(&opened_texture_on_src));
+diff --git a/gpu/command_buffer/service/shared_image/d3d_image_backing.cc b/gpu/command_buffer/service/shared_image/d3d_image_backing.cc
+--- a/gpu/command_buffer/service/shared_image/d3d_image_backing.cc
++++ b/gpu/command_buffer/service/shared_image/d3d_image_backing.cc
+@@ -968,8 +968,7 @@ void D3DImageBacking::ReadbackToMemoryAsync(
+ 
+   base::WaitableEvent copy_complete_event;
+   Microsoft::WRL::ComPtr<IDXGIDevice2> dxgi_device;
+-  const HRESULT hr = texture_d3d11_device_.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  texture_d3d11_device_.As(&dxgi_device);
+   dxgi_device->EnqueueSetEvent(copy_complete_event.handle());
+ 
+   pending_copy_event_watcher_.emplace();
+diff --git a/gpu/command_buffer/service/shared_image/d3d_image_backing_factory.cc b/gpu/command_buffer/service/shared_image/d3d_image_backing_factory.cc
+--- a/gpu/command_buffer/service/shared_image/d3d_image_backing_factory.cc
++++ b/gpu/command_buffer/service/shared_image/d3d_image_backing_factory.cc
+@@ -65,7 +65,7 @@ class GpuMemoryBufferHandleSharedState {
+ 
+       Microsoft::WRL::ComPtr<IDXGIDevice> angle_dxgi_device;
+       HRESULT hr = angle_d3d11_device.As(&angle_dxgi_device);
+-      CHECK_EQ(hr, S_OK);
++      CHECK(SUCCEEDED(hr));
+ 
+       Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter = nullptr;
+       hr = FAILED(angle_dxgi_device->GetAdapter(&dxgi_adapter));
+@@ -407,8 +407,9 @@ gfx::GpuMemoryBufferHandle D3DImageBackingFactory::CreateGpuMemoryBufferHandle(
+   }
+ 
+   Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+-  const HRESULT hr = d3d11_texture.As(&dxgi_resource);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(d3d11_texture.As(&dxgi_resource))) {
++    return handle;
++  }
+ 
+   HANDLE texture_handle;
+   if (FAILED(dxgi_resource->CreateSharedHandle(
+@@ -522,7 +523,7 @@ bool D3DImageBackingFactory::CreateSwapChainInternal(
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+   HRESULT hr = d3d11_device_.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  DCHECK(dxgi_device);
+   Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+   dxgi_device->GetAdapter(&dxgi_adapter);
+   DCHECK(dxgi_adapter);
+@@ -793,7 +794,11 @@ std::unique_ptr<SharedImageBacking> D3DImageBackingFactory::CreateSharedImage(
+   if (needs_cross_device_synchronization) {
+     Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+     hr = d3d11_texture.As(&dxgi_resource);
+-    CHECK_EQ(hr, S_OK);
++    if (FAILED(hr)) {
++      LOG(ERROR) << "QueryInterface for IDXGIResource failed with error "
++                 << std::hex << hr;
++      return nullptr;
++    }
+ 
+     HANDLE shared_handle;
+     hr = dxgi_resource->CreateSharedHandle(
+diff --git a/gpu/command_buffer/service/shared_image/dxgi_swap_chain_image_backing.cc b/gpu/command_buffer/service/shared_image/dxgi_swap_chain_image_backing.cc
+--- a/gpu/command_buffer/service/shared_image/dxgi_swap_chain_image_backing.cc
++++ b/gpu/command_buffer/service/shared_image/dxgi_swap_chain_image_backing.cc
+@@ -57,7 +57,7 @@ std::unique_ptr<DXGISwapChainImageBacking> DXGISwapChainImageBacking::Create(
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+   HRESULT hr = d3d11_device.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  DCHECK(dxgi_device);
+   Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+   dxgi_device->GetAdapter(&dxgi_adapter);
+   DCHECK(dxgi_adapter);
+diff --git a/gpu/config/gpu_info_collector_win.cc b/gpu/config/gpu_info_collector_win.cc
+--- a/gpu/config/gpu_info_collector_win.cc
++++ b/gpu/config/gpu_info_collector_win.cc
+@@ -262,8 +262,8 @@ bool GetActiveAdapterLuid(LUID* luid) {
+     return false;
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+-  HRESULT hr = d3d11_device.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(d3d11_device.As(&dxgi_device)))
++    return false;
+ 
+   Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+   if (FAILED(dxgi_device->GetAdapter(&adapter)))
+diff --git a/gpu/ipc/common/dxgi_helpers.cc b/gpu/ipc/common/dxgi_helpers.cc
+--- a/gpu/ipc/common/dxgi_helpers.cc
++++ b/gpu/ipc/common/dxgi_helpers.cc
+@@ -80,7 +80,10 @@ bool CopyDXGIBufferToShMem(
+ 
+   Microsoft::WRL::ComPtr<ID3D11Device1> device1;
+   HRESULT hr = d3d11_device->QueryInterface(IID_PPV_ARGS(&device1));
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    DLOG(ERROR) << "Failed to open D3D11_1 device. hr=" << std::hex << hr;
++    return false;
++  }
+ 
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+ 
+@@ -212,7 +215,10 @@ bool CopyShMemToDXGIBuffer(base::span<uint8_t> shared_memory,
+ 
+   Microsoft::WRL::ComPtr<ID3D11Device1> device1;
+   HRESULT hr = d3d11_device->QueryInterface(IID_PPV_ARGS(&device1));
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    DLOG(ERROR) << "Failed to open D3D11_1 device. hr=" << std::hex << hr;
++    return false;
++  }
+ 
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+ 
+diff --git a/gpu/ipc/service/gpu_channel_manager.cc b/gpu/ipc/service/gpu_channel_manager.cc
+--- a/gpu/ipc/service/gpu_channel_manager.cc
++++ b/gpu/ipc/service/gpu_channel_manager.cc
+@@ -125,18 +125,18 @@ void TrimD3DResources(const scoped_refptr<SharedContextState>& context_state) {
+   }
+   if (d3d11_device) {
+     Microsoft::WRL::ComPtr<IDXGIDevice3> dxgi_device;
+-    HRESULT hr = d3d11_device.As(&dxgi_device);
+-    CHECK_EQ(hr, S_OK);
+-    dxgi_device->Trim();
++    if (SUCCEEDED(d3d11_device.As(&dxgi_device))) {
++      dxgi_device->Trim();
++    }
+   }
+ 
+   Microsoft::WRL::ComPtr<ID3D11Device> angle_d3d11_device =
+       gl::QueryD3D11DeviceObjectFromANGLE();
+   if (angle_d3d11_device && angle_d3d11_device != d3d11_device) {
+     Microsoft::WRL::ComPtr<IDXGIDevice3> dxgi_device;
+-    HRESULT hr = angle_d3d11_device.As(&dxgi_device);
+-    CHECK_EQ(hr, S_OK);
+-    dxgi_device->Trim();
++    if (SUCCEEDED(angle_d3d11_device.As(&dxgi_device))) {
++      dxgi_device->Trim();
++    }
+   }
+ }
+ #endif
+diff --git a/media/base/win/mf_helpers.cc b/media/base/win/mf_helpers.cc
+--- a/media/base/win/mf_helpers.cc
++++ b/media/base/win/mf_helpers.cc
+@@ -1095,7 +1095,7 @@ HRESULT GenerateSampleFromVideoFrame(
+ 
+     Microsoft::WRL::ComPtr<ID3D11Device1> device1;
+     hr = d3d_device.As(&device1);
+-    CHECK_EQ(hr, S_OK);
++    RETURN_ON_HR_FAILURE(hr, "Failed to query ID3D11Device1", hr);
+ 
+     Microsoft::WRL::ComPtr<ID3D11Texture2D> input_texture;
+     hr = device1->OpenSharedResource1(
+@@ -1250,7 +1250,7 @@ void GenerateResourceOnSyncTokenReleased(
+   bool input_texture_has_been_copied = false;
+   Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+   hr = input_texture.texture.As(&dxgi_resource);
+-  CHECK_EQ(hr, S_OK);
++  RETURN_ON_FAILURE_WITH_CALLBACK(hr, "Failed to get DXGI resource");
+   HANDLE shared_handle;
+ 
+   // MFVP & HMFT is not expecting texture array as input.
+@@ -1300,7 +1300,7 @@ void GenerateResourceOnSyncTokenReleased(
+                                           input_texture.array_index, &src_box);
+     Microsoft::WRL::ComPtr<IDXGIResource1> shared_dxgi_resource;
+     hr = shared_texture.As(&shared_dxgi_resource);
+-    CHECK_EQ(hr, S_OK);
++    CHECK(SUCCEEDED(hr));
+     hr = shared_dxgi_resource->CreateSharedHandle(
+         nullptr, DXGI_SHARED_RESOURCE_READ, nullptr, &shared_handle);
+     RETURN_ON_FAILURE_WITH_CALLBACK(hr, "Failed to create shared handle");
+@@ -1315,7 +1315,7 @@ void GenerateResourceOnSyncTokenReleased(
+                             base::WaitableEvent::InitialState::NOT_SIGNALED);
+   Microsoft::WRL::ComPtr<IDXGIDevice2> dxgi_device2;
+   hr = shared_d3d11_device.As(&dxgi_device2);
+-  CHECK_EQ(hr, S_OK);
++  RETURN_ON_FAILURE_WITH_CALLBACK(hr, "Failed to query dxgi device2");
+   hr = dxgi_device2->EnqueueSetEvent(event.handle());
+   if (SUCCEEDED(hr)) {
+     event.Wait();
+diff --git a/media/capture/video/win/video_capture_device_mf_win.cc b/media/capture/video/win/video_capture_device_mf_win.cc
+--- a/media/capture/video/win/video_capture_device_mf_win.cc
++++ b/media/capture/video/win/video_capture_device_mf_win.cc
+@@ -704,7 +704,11 @@ HRESULT CopyTextureToGpuMemoryBuffer(ID3D11Texture2D* texture,
+ 
+   Microsoft::WRL::ComPtr<ID3D11Device1> device1;
+   HRESULT hr = texture_device.As(&device1);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    DLOG(ERROR) << "Failed to get ID3D11Device1: "
++                << logging::SystemErrorCodeToString(hr);
++    return hr;
++  }
+ 
+   // Open shared resource from GpuMemoryBuffer on source texture D3D11 device
+   Microsoft::WRL::ComPtr<ID3D11Texture2D> target_texture;
+@@ -731,7 +735,11 @@ HRESULT CopyTextureToGpuMemoryBuffer(ID3D11Texture2D* texture,
+   // the same adapter.
+   Microsoft::WRL::ComPtr<IDXGIDevice2> dxgi_device2;
+   hr = texture_device.As(&dxgi_device2);
+-  CHECK_EQ(hr, S_OK);
++    if (FAILED(hr)) {
++      LOG(ERROR) << "Failed to query IDXGIDevice2: "
++                 << logging::SystemErrorCodeToString(hr);
++      return hr;
++    }
+   base::WaitableEvent event;
+ 
+   hr = dxgi_device2->EnqueueSetEvent(event.handle());
+@@ -2405,7 +2413,10 @@ HRESULT VideoCaptureDeviceMFWin::DeliverExternalBufferToClient(
+     // It's failed to get valid |private_data|, create and set a new value.
+     Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+     hr = texture->QueryInterface(IID_PPV_ARGS(&dxgi_resource));
+-    CHECK_EQ(hr, S_OK);
++    if (FAILED(hr)) {
++      DLOG(ERROR) << logging::SystemErrorCodeToString(hr);
++      return hr;
++    }
+     HANDLE texture_handle;
+     hr = dxgi_resource->CreateSharedHandle(
+         nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
+diff --git a/media/gpu/windows/d3d12_video_encode_accelerator.cc b/media/gpu/windows/d3d12_video_encode_accelerator.cc
+--- a/media/gpu/windows/d3d12_video_encode_accelerator.cc
++++ b/media/gpu/windows/d3d12_video_encode_accelerator.cc
+@@ -215,13 +215,15 @@ void GenerateResourceOnSynTokenReleased(
+ 
+   Microsoft::WRL::ComPtr<IDXGIResource1> dxgi_resource;
+   HRESULT hr = input_texture.texture.As(&dxgi_resource);
+-  CHECK_EQ(hr, S_OK);
++  RETURN_ON_FAILURE_WITH_CALLBACK(
++      hr, "Failed to query IDXGIResource1 from input texture.");
+ 
+   Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3d11_context;
+   d3d11_device->GetImmediateContext(&d3d11_context);
+   Microsoft::WRL::ComPtr<IDXGIDevice2> dxgi_device2;
+   hr = d3d11_device.As(&dxgi_device2);
+-  CHECK_EQ(hr, S_OK);
++  RETURN_ON_FAILURE_WITH_CALLBACK(
++      hr, "Failed to query IDXGIDevice2 from D3D11 device");
+ 
+   base::win::ScopedHandle shared_handle;
+   if (!is_texture_array) {
+@@ -272,7 +274,8 @@ void GenerateResourceOnSynTokenReleased(
+                                          input_texture.array_index, nullptr);
+ 
+     hr = shared_texture.As(&dxgi_resource);
+-    CHECK_EQ(hr, S_OK);
++    RETURN_ON_FAILURE_WITH_CALLBACK(
++        hr, "Failed to query DXGI resource from shared texture");
+ 
+     HANDLE copied_handle = nullptr;
+     hr = dxgi_resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ,
+diff --git a/media/gpu/windows/d3d_texture_wrapper.cc b/media/gpu/windows/d3d_texture_wrapper.cc
+--- a/media/gpu/windows/d3d_texture_wrapper.cc
++++ b/media/gpu/windows/d3d_texture_wrapper.cc
+@@ -189,7 +189,13 @@ DefaultD3DTextureWrapper::GpuResources::GpuResources(
+   if (desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE) {
+     ComDXGIResource1 dxgi_resource;
+     hr = texture.As(&dxgi_resource);
+-    CHECK_EQ(hr, S_OK);
++    if (FAILED(hr)) {
++      DLOG(ERROR) << "QueryInterface for IDXGIResource failed with error "
++                  << std::hex << hr;
++      std::move(on_error_cb)
++          .Run(std::move(D3DStatus::Codes::kCreateSharedHandleFailed));
++      return;
++    }
+ 
+     if (!(workarounds.disable_sharing_nv12_from_d3d11_to_d3d12 &&
+           output_si_format == viz::MultiPlaneFormat::kNV12)) {
+diff --git a/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc b/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc
+--- a/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc
++++ b/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc
+@@ -2352,7 +2352,7 @@ HRESULT MediaFoundationVideoEncodeAccelerator::CopyInputSampleBufferFromGpu(
+ 
+     ComD3D11Device1 device1;
+     hr = d3d_device.As(&device1);
+-    CHECK_EQ(hr, S_OK);
++    RETURN_ON_HR_FAILURE(hr, "Failed to query ID3D11Device1", hr);
+     hr = device1->OpenSharedResource1(
+         buffer_handle.dxgi_handle().buffer_handle(),
+         IID_PPV_ARGS(&input_texture));
+@@ -2500,7 +2500,7 @@ HRESULT MediaFoundationVideoEncodeAccelerator::PopulateInputSampleBufferGpu(
+ 
+     ComD3D11Device1 device1;
+     hr = d3d_device.As(&device1);
+-    CHECK_EQ(hr, S_OK);
++    RETURN_ON_HR_FAILURE(hr, "Failed to query ID3D11Device1", hr);
+ 
+     hr = device1->OpenSharedResource1(
+         buffer_handle.dxgi_handle().buffer_handle(),
+diff --git a/media/renderers/win/media_foundation_renderer.cc b/media/renderers/win/media_foundation_renderer.cc
+--- a/media/renderers/win/media_foundation_renderer.cc
++++ b/media/renderers/win/media_foundation_renderer.cc
+@@ -215,7 +215,9 @@ std::tuple<uint32_t, LUID> GetVendorIdAndLUIDFromD3D11Device(
+ 
+   ComPtr<IDXGIDevice> dxgi_device;
+   HRESULT hr = d3d11_device->QueryInterface(IID_PPV_ARGS(&dxgi_device));
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(hr)) {
++    return {kGpuVendorIdNone, {}};
++  }
+ 
+   ComPtr<IDXGIAdapter> adapter;
+   hr = dxgi_device->GetAdapter(&adapter);
+diff --git a/ui/gl/direct_composition_support.cc b/ui/gl/direct_composition_support.cc
+--- a/ui/gl/direct_composition_support.cc
++++ b/ui/gl/direct_composition_support.cc
+@@ -519,8 +519,10 @@ void QueryVideoProcessorCustomExtForHDR() {
+   }
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+-  HRESULT hr = d3d11_device.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(d3d11_device.As(&dxgi_device))) {
++    DLOG(ERROR) << "Failed to retrieve DXGI device";
++    return;
++  }
+ 
+   Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+   if (FAILED(dxgi_device->GetAdapter(&dxgi_adapter))) {
+@@ -573,7 +575,7 @@ void QueryVideoProcessorCustomExtForHDR() {
+   desc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+ 
+   Microsoft::WRL::ComPtr<ID3D11VideoProcessorEnumerator> d3d11_video_enumerator;
+-  hr = d3d11_video_device->CreateVideoProcessorEnumerator(
++  HRESULT hr = d3d11_video_device->CreateVideoProcessorEnumerator(
+       &desc, &d3d11_video_enumerator);
+   if (FAILED(hr)) {
+     LOG(ERROR) << "CreateVideoProcessorEnumerator failed: "
+@@ -747,13 +749,12 @@ void InitializeDirectComposition(
+   }
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+-  HRESULT hr = d3d11_device.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  d3d11_device.As(&dxgi_device);
+ 
+   // TODO(crbug.com/487755329) Create the DComp device without DXGI device when
+   // the Graphite Dawn backend is D3D12 since DComp surface will not be used.
+   Microsoft::WRL::ComPtr<IDCompositionDesktopDevice> desktop_device;
+-  hr =
++  HRESULT hr =
+       create_device3_function(dxgi_device.Get(), IID_PPV_ARGS(&desktop_device));
+   if (FAILED(hr)) {
+     LOG(ERROR) << "DCompositionCreateDevice3 failed: "
+@@ -1132,8 +1133,8 @@ bool DXGISwapChainTearingSupported() {
+       return false;
+     }
+     Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+-    const HRESULT hr = d3d11_device.As(&dxgi_device);
+-    CHECK_EQ(hr, S_OK);
++    d3d11_device.As(&dxgi_device);
++    DCHECK(dxgi_device);
+     Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+     dxgi_device->GetAdapter(&dxgi_adapter);
+     DCHECK(dxgi_adapter);
+diff --git a/ui/gl/hdr_metadata_helper_win.cc b/ui/gl/hdr_metadata_helper_win.cc
+--- a/ui/gl/hdr_metadata_helper_win.cc
++++ b/ui/gl/hdr_metadata_helper_win.cc
+@@ -59,8 +59,8 @@ void HDRMetadataHelperWin::UpdateDisplayMetadata() {
+     return;
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+-  const HRESULT hr = d3d11_device_.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  if (FAILED(d3d11_device_.As(&dxgi_device)))
++    return;
+ 
+   Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+   if (FAILED(dxgi_device->GetAdapter(&dxgi_adapter)))
+diff --git a/ui/gl/swap_chain_presenter.cc b/ui/gl/swap_chain_presenter.cc
+--- a/ui/gl/swap_chain_presenter.cc
++++ b/ui/gl/swap_chain_presenter.cc
+@@ -862,9 +862,10 @@ bool SwapChainPresenter::PresentToDecodeSwapChain(
+                swap_chain_size.ToString());
+ 
+   Microsoft::WRL::ComPtr<IDXGIResource> decode_resource;
+-  HRESULT hr = texture.As(&decode_resource);
+-  CHECK_EQ(hr, S_OK);
++  texture.As(&decode_resource);
++  DCHECK(decode_resource);
+ 
++  HRESULT hr = S_OK;
+   if (!decode_swap_chain_ || decode_resource_ != decode_resource) {
+     TRACE_EVENT0(
+         "gpu",
+@@ -876,8 +877,8 @@ bool SwapChainPresenter::PresentToDecodeSwapChain(
+     base::win::ScopedHandle swap_chain_handle = CreateDCompSurfaceHandle();
+ 
+     Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+-    hr = d3d11_device_.As(&dxgi_device);
+-    CHECK_EQ(hr, S_OK);
++    d3d11_device_.As(&dxgi_device);
++    DCHECK(dxgi_device);
+     Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+     dxgi_device->GetAdapter(&dxgi_adapter);
+     DCHECK(dxgi_adapter);
+@@ -1182,8 +1183,8 @@ base::expected<void, CommitError> SwapChainPresenter::SetupPresentToSwapChain(
+     // there still may be a black flicker when presenting expensive content
+     // (e.g. 4k video).
+     Microsoft::WRL::ComPtr<IDXGIDevice2> dxgi_device2;
+-    hr = d3d11_device_.As(&dxgi_device2);
+-    CHECK_EQ(hr, S_OK);
++    d3d11_device_.As(&dxgi_device2);
++    DCHECK(dxgi_device2);
+     base::WaitableEvent event(base::WaitableEvent::ResetPolicy::AUTOMATIC,
+                               base::WaitableEvent::InitialState::NOT_SIGNALED);
+     hr = dxgi_device2->EnqueueSetEvent(event.handle());
+@@ -1727,7 +1728,7 @@ base::expected<void, CommitError> SwapChainPresenter::ReallocateSwapChain(
+ 
+   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+   HRESULT hr = d3d11_device_.As(&dxgi_device);
+-  CHECK_EQ(hr, S_OK);
++  DCHECK(dxgi_device);
+   Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+   dxgi_device->GetAdapter(&dxgi_adapter);
+   DCHECK(dxgi_adapter);

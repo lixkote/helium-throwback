@@ -1,0 +1,30 @@
+# revert: Add a fieldtrial testing entry for FontDataServiceForCSSLocalFonts.    2026-10-22 03:10:10    9aff4f62bffbdb3b6102f7e4c58c90655ef36b9e
+# rework 9aff4f62bffbdb3b6102f7e4c58c90655ef36b9e
+
+diff --git a/testing/variations/fieldtrial_testing_config.json b/testing/variations/fieldtrial_testing_config.json
+--- a/testing/variations/fieldtrial_testing_config.json
++++ b/testing/variations/fieldtrial_testing_config.json
+@@ -8935,23 +8935,6 @@
+             ]
+         }
+     ],
+-    "FontDataServiceForCSSLocalFonts": [
+-        {
+-            "platforms": [
+-                "chromeos",
+-                "linux",
+-                "windows"
+-            ],
+-            "experiments": [
+-                {
+-                    "name": "Enabled_20261021",
+-                    "enable_features": [
+-                        "FontDataServiceForCSSLocalFonts"
+-                    ]
+-                }
+-            ]
+-        }
+-    ],
+     "FontDataServiceLinux": [
+         {
+             "platforms": [

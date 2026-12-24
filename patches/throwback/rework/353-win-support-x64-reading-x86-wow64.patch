@@ -1,0 +1,21 @@
+# revert: win: support x64 reading x86 (wow64)
+# rework bf556829d90992dfb777d8294f5c19e56527eaa2
+
+diff --git a/third_party/crashpad/crashpad/snapshot/win/process_reader_win.cc b/third_party/crashpad/crashpad/snapshot/win/process_reader_win.cc
+--- a/third_party/crashpad/crashpad/snapshot/win/process_reader_win.cc
++++ b/third_party/crashpad/crashpad/snapshot/win/process_reader_win.cc
+@@ -221,10 +221,13 @@ bool ProcessReaderWin::ThreadContext::InitializeNative(HANDLE thread_handle) {
+ 
+ #if defined(ARCH_CPU_64_BITS)
+ bool ProcessReaderWin::ThreadContext::InitializeWow64(HANDLE thread_handle) {
++typedef BOOL (WINAPI *lpfnWow64GetThreadContext)(__in HANDLE hThread, __inout PWOW64_CONTEXT lpContext);
++lpfnWow64GetThreadContext fnWow64GetThreadContext = NULL;
++      fnWow64GetThreadContext = (lpfnWow64GetThreadContext)::GetProcAddress(::GetModuleHandle(L"Kernel32.dll"), "Wow64GetThreadContext");
+   data_.resize(sizeof(WOW64_CONTEXT));
+   initialized_ = true;
+   context<WOW64_CONTEXT>()->ContextFlags = CONTEXT_ALL;
+-  if (!Wow64GetThreadContext(thread_handle, context<WOW64_CONTEXT>())) {
++  if (fnWow64GetThreadContext == NULL || !fnWow64GetThreadContext(thread_handle, context<WOW64_CONTEXT>())) {
+     PLOG(ERROR) << "Wow64GetThreadContext";
+     return false;
+   }

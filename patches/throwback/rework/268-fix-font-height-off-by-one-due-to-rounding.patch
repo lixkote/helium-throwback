@@ -1,0 +1,15 @@
+# revert: Fix font-height off-by one due to rounding
+# rework d3045ebd7ab96e5b09d9b0ca7da1d2d4b7832d15
+
+diff --git a/skia/ext/font_utils.cc b/skia/ext/font_utils.cc
+--- a/skia/ext/font_utils.cc
++++ b/skia/ext/font_utils.cc
+@@ -99,7 +99,7 @@ static sk_sp<SkFontMgr> fontmgr_factory() {
+   return SkFontMgr_New_Fuchsia(std::move(provider),
+                                SkFontScanner_Make_Fontations());
+ #elif BUILDFLAG(IS_WIN)
+-  return SkFontMgr_New_DirectWrite();
++  return SkFontMgr_New_GDI();
+ #elif defined(SK_FONTMGR_FREETYPE_EMPTY_AVAILABLE)
+   return SkFontMgr_New_Custom_Empty();
+ #else

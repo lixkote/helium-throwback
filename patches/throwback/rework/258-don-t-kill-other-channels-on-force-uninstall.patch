@@ -1,0 +1,25 @@
+# revert: Don't kill other channels on force uninstall
+# rework 8d8ed5e4ed5c9bae4d7d2bb75a8ffea371248215
+
+diff --git a/chrome/installer/setup/uninstall.cc b/chrome/installer/setup/uninstall.cc
+--- a/chrome/installer/setup/uninstall.cc
++++ b/chrome/installer/setup/uninstall.cc
+@@ -11,6 +11,7 @@
+ #include <shlobj.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#include <psapi.h>
+ 
+ #include <initializer_list>
+ #include <memory>
+@@ -148,8 +149,8 @@ class ProcessPathPrefixFilter : public base::ProcessFilter {
+ 
+     DWORD path_len = MAX_PATH;
+     wchar_t path_string[MAX_PATH];
+-    if (::QueryFullProcessImageName(process.Handle(), 0, path_string,
+-                                    &path_len)) {
++    if (::GetModuleFileNameExW(process.Handle(), 0, path_string,
++                                    path_len)) {
+       base::FilePath file_path(path_string);
+       return base::StartsWith(file_path.value(), process_path_prefix_,
+                               base::CompareCase::INSENSITIVE_ASCII);

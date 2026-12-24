@@ -1,0 +1,41 @@
+# revert: Remove `kGLImplementationDesktopName` and `kGLImplementationAppleName`
+# rework 78a007680ddf2bc6913f7b8e56e9647cd7c562eb
+
+diff --git a/content/browser/gpu/gpu_process_host.cc b/content/browser/gpu/gpu_process_host.cc
+--- a/content/browser/gpu/gpu_process_host.cc
++++ b/content/browser/gpu/gpu_process_host.cc
+@@ -508,8 +508,8 @@ class GpuSandboxedProcessLauncherDelegate
+   };
+ 
+   bool UseOpenGLRenderer() {
+-    // TODO(crbug.com/40848940): Remove this function.
+-    return false;
++    return cmd_line_.GetSwitchValueASCII(switches::kUseGL) ==
++           gl::kGLImplementationDesktopName;
+   }
+ 
+   bool CanLowIntegrityAccessDesktop() {
+diff --git a/ui/gl/gl_switches.cc b/ui/gl/gl_switches.cc
+--- a/ui/gl/gl_switches.cc
++++ b/ui/gl/gl_switches.cc
+@@ -35,6 +35,8 @@
+ 
+ namespace gl {
+ 
++const char kGLImplementationDesktopName[] = "desktop";
++const char kGLImplementationAppleName[] = "apple";
+ const char kGLImplementationEGLName[] = "egl";
+ const char kGLImplementationANGLEName[] = "angle";
+ const char kGLImplementationMockName[] = "mock";
+diff --git a/ui/gl/gl_switches.h b/ui/gl/gl_switches.h
+--- a/ui/gl/gl_switches.h
++++ b/ui/gl/gl_switches.h
+@@ -24,6 +24,8 @@
+ namespace gl {
+ 
+ // The GL implementation names that can be passed to --use-gl.
++GL_EXPORT extern const char kGLImplementationDesktopName[];
++GL_EXPORT extern const char kGLImplementationAppleName[];
+ GL_EXPORT extern const char kGLImplementationEGLName[];
+ GL_EXPORT extern const char kGLImplementationANGLEName[];
+ GL_EXPORT extern const char kGLImplementationMockName[];

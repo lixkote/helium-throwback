@@ -1,0 +1,14 @@
+# revert: Enable default DACL lockdown for sandboxed processes.
+# rework 329ab2d697eb8b8968a5451728a75a8e1d85532a
+
+diff --git a/sandbox/policy/win/sandbox_win.cc b/sandbox/policy/win/sandbox_win.cc
+--- a/sandbox/policy/win/sandbox_win.cc
++++ b/sandbox/policy/win/sandbox_win.cc
+@@ -275,7 +275,6 @@ ResultCode AddDefaultConfigForSandboxedProcess(TargetConfig* config) {
+   if (result != SBOX_ALL_OK)
+     return result;
+ 
+-  config->SetLockdownDefaultDacl();
+   // Win8+ adds a device DeviceApi that we don't need.
+   if (base::win::GetVersion() >= base::win::Version::WIN8)
+   config->AddKernelObjectToClose(HandleToClose::kDeviceApi);

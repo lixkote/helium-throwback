@@ -1,0 +1,309 @@
+# revert: [ui] Remove per-widget software compositing
+# rework 0435c36c0a013b02f7c236f0c15a2cb38cfa33a1
+
+diff --git a/ash/host/ash_window_tree_host_platform.cc b/ash/host/ash_window_tree_host_platform.cc
+--- a/ash/host/ash_window_tree_host_platform.cc
++++ b/ash/host/ash_window_tree_host_platform.cc
+@@ -47,7 +47,8 @@ AshWindowTreeHostPlatform::AshWindowTreeHostPlatform(
+       delegate_(delegate),
+       transformer_helper_(this) {
+   DCHECK(delegate_);
+-  CreateCompositor(/* use_external_begin_frame_control */ false,
++  CreateCompositor(/* force_software_compositor */ false,
++                   /* use_external_begin_frame_control */ false,
+                    /* enable_compositing_based_throttling */ false,
+                    compositor_memory_limit_mb);
+   SetPlatformWindow(std::move(platform_window));
+diff --git a/chrome/browser/ui/views/chrome_views_delegate_win.cc b/chrome/browser/ui/views/chrome_views_delegate_win.cc
+--- a/chrome/browser/ui/views/chrome_views_delegate_win.cc
++++ b/chrome/browser/ui/views/chrome_views_delegate_win.cc
+@@ -124,8 +124,12 @@ HICON ChromeViewsDelegate::GetSmallWindowIcon() const {
+ views::NativeWidget* ChromeViewsDelegate::CreateNativeWidget(
+     views::Widget::InitParams* params,
+     views::internal::NativeWidgetDelegate* delegate) {
++  // Check the force_software_compositing flag only on Windows. If this flag is
++  // on, it means that the widget being created wants to use the software
++  // compositor which requires a top level window. We cannot have a mixture of
++  // compositors active in one view hierarchy.
+   NativeWidgetType native_widget_type =
+-      (params->parent && params->child &&
++      (params->parent && params->child && !params->force_software_compositing &&
+        params->type != views::Widget::InitParams::TYPE_TOOLTIP)
+           ? NativeWidgetType::kNativeWidgetAura
+           : NativeWidgetType::kDesktopNativeWidgetAura;
+diff --git a/chrome/browser/ui/views/status_icons/status_icon_button_linux.cc b/chrome/browser/ui/views/status_icons/status_icon_button_linux.cc
+--- a/chrome/browser/ui/views/status_icons/status_icon_button_linux.cc
++++ b/chrome/browser/ui/views/status_icons/status_icon_button_linux.cc
+@@ -139,6 +139,10 @@ void StatusIconButtonLinux::OnSetDelegate() {
+   params.wm_role_name = ui::kStatusIconWmRoleName;
+   params.wm_class_name = shell_integration_linux::GetProgramClassName();
+   params.wm_class_class = shell_integration_linux::GetProgramClassClass();
++  // The status icon is a tiny window that doesn't update very often, so
++  // creating a compositor would only be wasteful of resources.
++  params.force_software_compositing = true;
++
+   widget_->Init(std::move(params));
+ 
+   // The window and host are non-null because the widget was just initialized.
+diff --git a/components/eye_dropper/eye_dropper_view.cc b/components/eye_dropper/eye_dropper_view.cc
+--- a/components/eye_dropper/eye_dropper_view.cc
++++ b/components/eye_dropper/eye_dropper_view.cc
+@@ -372,6 +372,13 @@ EyeDropperView::EyeDropperView(gfx::NativeView parent,
+       views::Widget::InitParams::TYPE_POPUP);
+ #endif
+   params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++#if !BUILDFLAG(IS_WIN)
++  // Use software compositing to prevent situations when the widget is not
++  // translucent when moved fast.
++  // TODO(iopopesc): Investigate if this is a compositor bug or this is indeed
++  // an intentional limitation.
++  params.force_software_compositing = true;
++#endif
+   params.z_order = ui::ZOrderLevel::kFloatingWindow;
+   params.name = "MagnifierHost";
+   params.parent = parent;
+diff --git a/content/browser/compositor/viz_process_transport_factory.cc b/content/browser/compositor/viz_process_transport_factory.cc
+--- a/content/browser/compositor/viz_process_transport_factory.cc
++++ b/content/browser/compositor/viz_process_transport_factory.cc
+@@ -340,9 +340,11 @@ void VizProcessTransportFactory::DisableGpuCompositing(
+     // The |guilty_compositor| is in the process of setting up its FrameSink
+     // so removing it from |compositor_data_map_| would be both pointless and
+     // the cause of a crash.
+-    if (compositor == guilty_compositor) {
++    // Compositors with force_software_compositor() do not follow the global
++    // compositing mode, so they do not need to be changed.
++    if (compositor == guilty_compositor ||
++        compositor->force_software_compositor())
+       continue;
+-    }
+ 
+     // Compositor expects to be not visible when releasing its FrameSink.
+     bool visible = compositor->IsVisible();
+@@ -379,7 +381,8 @@ void VizProcessTransportFactory::OnEstablishedGpuChannel(
+     return;
+   }
+ 
+-  bool gpu_compositing = !is_gpu_compositing_disabled_;
++  bool gpu_compositing =
++      !is_gpu_compositing_disabled_ && !compositor->force_software_compositor();
+ 
+   if (gpu_compositing) {
+     auto context_result = TryCreateContextsForGpuCompositing(gpu_channel_host);
+diff --git a/headless/lib/browser/headless_window_tree_host.cc b/headless/lib/browser/headless_window_tree_host.cc
+--- a/headless/lib/browser/headless_window_tree_host.cc
++++ b/headless/lib/browser/headless_window_tree_host.cc
+@@ -18,7 +18,7 @@ namespace headless {
+ 
+ HeadlessWindowTreeHost::HeadlessWindowTreeHost(
+     bool use_external_begin_frame_control) {
+-  CreateCompositor(use_external_begin_frame_control);
++  CreateCompositor(false, use_external_begin_frame_control);
+   OnAcceleratedWidgetAvailable();
+ 
+   focus_client_ = std::make_unique<HeadlessFocusClient>();
+diff --git a/services/viz/privileged/mojom/compositing/frame_sink_manager.mojom b/services/viz/privileged/mojom/compositing/frame_sink_manager.mojom
+--- a/services/viz/privileged/mojom/compositing/frame_sink_manager.mojom
++++ b/services/viz/privileged/mojom/compositing/frame_sink_manager.mojom
+@@ -128,8 +128,8 @@ interface FrameSinkManager {
+   // Create a CompositorFrameSink for a privileged client (e.g. WindowServer).
+   // This is only used by privileged clients. The client can call methods that
+   // talks to the Display (e.g. ResizeDisplay(), SetDisplayVisible(), etc).
+-  // If |params.gpu_compositing| is false, then the resulting display compositor
+-  // will not use GPU acceleration even if it would by default.
++  // If |force_software_compositing| is true, then the resulting display
++  // compositor will not use Gpu acceleration even if it would by default.
+   // If |external_begin_frames_controller| and
+   // |external_begin_frames_controller_client| are set, the resulting display
+   // will be driven by a BeginFrameSource controlled by the client via the
+diff --git a/ui/aura/window_tree_host.cc b/ui/aura/window_tree_host.cc
+--- a/ui/aura/window_tree_host.cc
++++ b/ui/aura/window_tree_host.cc
+@@ -552,7 +552,8 @@ void WindowTreeHost::OnAcceleratedWidgetMadeVisible(bool value) {
+   UpdateCompositorVisibility(value);
+ }
+ 
+-void WindowTreeHost::CreateCompositor(bool use_external_begin_frame_control,
++void WindowTreeHost::CreateCompositor(bool force_software_compositor,
++                                      bool use_external_begin_frame_control,
+                                       bool enable_compositing_based_throttling,
+                                       size_t memory_limit_when_visible_mb) {
+   Env* env = Env::GetInstance();
+@@ -565,8 +566,8 @@ void WindowTreeHost::CreateCompositor(bool use_external_begin_frame_control,
+       context_factory->AllocateFrameSinkId(), context_factory,
+       context_factory->GetCompositorTaskRunner(),
+       features::IsPixelCanvasRecordingEnabled(),
+-      use_external_begin_frame_control, enable_compositing_based_throttling,
+-      memory_limit_when_visible_mb);
++      use_external_begin_frame_control, force_software_compositor,
++      enable_compositing_based_throttling, memory_limit_when_visible_mb);
+   compositor_->AddObserver(this);
+   if (!dispatcher()) {
+     window()->Init(ui::LAYER_NOT_DRAWN);
+diff --git a/ui/aura/window_tree_host.h b/ui/aura/window_tree_host.h
+--- a/ui/aura/window_tree_host.h
++++ b/ui/aura/window_tree_host.h
+@@ -337,7 +337,8 @@ class AURA_EXPORT WindowTreeHost : public ui::ImeKeyEventDispatcher,
+   // this.
+   void OnAcceleratedWidgetMadeVisible(bool value);
+ 
+-  void CreateCompositor(bool use_external_begin_frame_control = false,
++  void CreateCompositor(bool force_software_compositor = false,
++                        bool use_external_begin_frame_control = false,
+                         bool enable_compositing_based_throttling = false,
+                         size_t memory_limit_when_visible_mb = 0);
+ 
+diff --git a/ui/aura/window_tree_host_platform.cc b/ui/aura/window_tree_host_platform.cc
+--- a/ui/aura/window_tree_host_platform.cc
++++ b/ui/aura/window_tree_host_platform.cc
+@@ -70,7 +70,7 @@ WindowTreeHostPlatform::WindowTreeHostPlatform(
+       widget_(gfx::kNullAcceleratedWidget),
+       current_cursor_(ui::mojom::CursorType::kNull) {
+   size_in_pixels_ = properties.bounds.size();
+-  CreateCompositor(false, properties.enable_compositing_based_throttling,
++  CreateCompositor(false, false, properties.enable_compositing_based_throttling,
+                    properties.compositor_memory_limit_mb);
+   CreateAndSetPlatformWindow(std::move(properties));
+ }
+diff --git a/ui/compositor/compositor.cc b/ui/compositor/compositor.cc
+--- a/ui/compositor/compositor.cc
++++ b/ui/compositor/compositor.cc
+@@ -97,12 +97,14 @@ Compositor::Compositor(const viz::FrameSinkId& frame_sink_id,
+                        scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+                        bool enable_pixel_canvas,
+                        bool use_external_begin_frame_control,
++                       bool force_software_compositor,
+                        bool enable_compositing_based_throttling,
+                        size_t memory_limit_when_visible_mb)
+     : context_factory_(context_factory),
+       frame_sink_id_(frame_sink_id),
+       task_runner_(task_runner),
+       use_external_begin_frame_control_(use_external_begin_frame_control),
++      force_software_compositor_(force_software_compositor),
+       layer_animator_collection_(this),
+       is_pixel_canvas_(enable_pixel_canvas),
+       lock_manager_(task_runner) {
+diff --git a/ui/compositor/compositor.h b/ui/compositor/compositor.h
+--- a/ui/compositor/compositor.h
++++ b/ui/compositor/compositor.h
+@@ -167,6 +167,7 @@ class COMPOSITOR_EXPORT Compositor
+              scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+              bool enable_pixel_canvas,
+              bool use_external_begin_frame_control = false,
++             bool force_software_compositor = false,
+              bool enable_compositing_based_throttling = false,
+              size_t memory_limit_when_visible_mb = 0);
+ 
+@@ -314,6 +315,14 @@ class COMPOSITOR_EXPORT Compositor
+   gfx::AcceleratedWidget ReleaseAcceleratedWidget();
+   gfx::AcceleratedWidget widget() const;
+ 
++  // This flag is used to force a compositor into software compositing even tho
++  // in general chrome is using gpu compositing. This allows the compositor to
++  // be created without a gpu context, and does not go through the gpu path at
++  // all. This flag can not be used with a compositor that embeds any external
++  // content via a SurfaceLayer, as they would not agree on what compositing
++  // mode to use for resources, but may be used eg for tooltip windows.
++  bool force_software_compositor() { return force_software_compositor_; }
++
+   // Returns the main thread task runner this compositor uses. Users of the
+   // compositor generally shouldn't use this.
+   scoped_refptr<base::SingleThreadTaskRunner> task_runner() const {
+@@ -667,6 +676,7 @@ class COMPOSITOR_EXPORT Compositor
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+   const bool use_external_begin_frame_control_;
++  const bool force_software_compositor_;
+ 
+   // The device scale factor of the monitor that this compositor is compositing
+   // layers on.
+diff --git a/ui/views/corewm/tooltip_aura.cc b/ui/views/corewm/tooltip_aura.cc
+--- a/ui/views/corewm/tooltip_aura.cc
++++ b/ui/views/corewm/tooltip_aura.cc
+@@ -213,6 +213,11 @@ void TooltipAura::CreateTooltipWidget(const gfx::Rect& bounds,
+     params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
+   }
+   params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
++#if !BUILDFLAG(IS_WIN)
++  // Use software compositing to avoid using unnecessary hardware resources
++  // which just amount to overkill for this UI.
++  params.force_software_compositing = true;
++#endif
+   params.name = kWidgetName;
+ 
+   params.init_properties_container.SetProperty(aura::client::kOwnedWindowAnchor,
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
+@@ -303,7 +303,11 @@ void DesktopWindowTreeHostPlatform::Init(const Widget::InitParams& params) {
+       platform_window() ? GetBeginFrameSourceExtension(*platform_window())
+                         : nullptr;
+ 
+-  CreateCompositor(begin_frame_source != nullptr);
++  // Disable compositing on tooltips as a workaround for
++  // https://crbug.com/442111.
++  CreateCompositor(params.force_software_compositing ||
++                       params.type == Widget::InitParams::TYPE_TOOLTIP,
++                   begin_frame_source != nullptr);
+ 
+   if (begin_frame_source) {
+     begin_frame_adapter_ = std::make_unique<ui::ExternalBeginFrameAdapter>(
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+@@ -321,7 +321,7 @@ void DesktopWindowTreeHostWin::Init(const Widget::InitParams& params) {
+ 
+   UpdateBackdropColorMode();
+ 
+-  CreateCompositor();
++  CreateCompositor(params.force_software_compositing);
+   OnAcceleratedWidgetAvailable();
+   InitHost();
+   window()->Show();
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win_unittest.cc
+@@ -1030,6 +1030,7 @@ TEST_F(DesktopWindowTreeHostWinTest, ExcludeContextWindowsFromCapture) {
+   Widget::InitParams tooltip_params = CreateParams(
+       Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_TOOLTIP);
+   tooltip_params.context = descendant_window;
++  tooltip_params.force_software_compositing = true;
+   HWND tooltip_hwnd = InitTestWidget(tooltip_widget, std::move(tooltip_params));
+ 
+   // Verify that the tooltip window's Win32 owner is resolved to parent window.
+@@ -1139,6 +1140,7 @@ TEST_F(DesktopWindowTreeHostWinTest, ContextTooltipAccessibilityTree) {
+   auto tooltip_params = CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                      Widget::InitParams::TYPE_TOOLTIP);
+   tooltip_params.context = descendant;
++  tooltip_params.force_software_compositing = true;
+   HWND tooltip_hwnd = InitTestWidget(tooltip, std::move(tooltip_params));
+   ASSERT_EQ(bubble_hwnd, ::GetWindow(tooltip_hwnd, GW_OWNER));
+   ASSERT_EQ(nullptr, tooltip.parent());
+@@ -1209,6 +1211,7 @@ TEST_F(DesktopWindowTreeHostWinTest, ContextTooltipAccessibilityTree) {
+   auto sibling_params = CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                      Widget::InitParams::TYPE_TOOLTIP);
+   sibling_params.context = descendant;
++  sibling_params.force_software_compositing = true;
+   InitTestWidget(sibling, std::move(sibling_params));
+   EXPECT_EQ(bubble_children + 2, bubble_root->GetChildCount());
+ 
+@@ -1256,6 +1259,7 @@ TEST_F(DesktopWindowTreeHostWinTest, NativeChildPopupAccessibilityPreserved) {
+   auto params = CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                              Widget::InitParams::TYPE_TOOLTIP);
+   params.parent = native_child->GetNativeWindow();
++  params.force_software_compositing = true;
+   HWND tooltip_hwnd = InitTestWidget(tooltip, std::move(params));
+   ASSERT_EQ(browser_hwnd, ::GetWindow(tooltip_hwnd, GW_OWNER));
+   ASSERT_EQ(native_child.get(), tooltip.parent());
+diff --git a/ui/views/widget/widget.h b/ui/views/widget/widget.h
+--- a/ui/views/widget/widget.h
++++ b/ui/views/widget/widget.h
+@@ -513,6 +513,9 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
+     std::string startup_id;
+ #endif  // BUILDFLAG(IS_LINUX)
+ 
++    // If true then the widget uses software compositing.
++    bool force_software_compositing = false;
++
+     // If set, the window size will follow the content preferred size.
+     bool autosize = false;
+ 

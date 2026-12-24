@@ -1,0 +1,29 @@
+# revert: Remove user32 delay imports for XP, more GN imports match GYP.
+# rework cc84b6cdb2ba06927c498632c86cb0c81e50e9ec
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -130,6 +130,11 @@ if (is_win) {
+       "/DELAYLOAD:powrprof.dll",
+       "/DELAYLOAD:setupapi.dll",
+       "/DELAYLOAD:tbs.dll",
++      "/DELAYLOAD:dbghelp.dll",
++      "/DELAYLOAD:dwmapi.dll",
++      "/DELAYLOAD:shell32.dll",
++      "/DELAYLOAD:uxtheme.dll",
++      "/DELAYLOAD:propsys.dll",
+     ]
+   }
+ }
+diff --git a/build/config/win/BUILD.gn b/build/config/win/BUILD.gn
+--- a/build/config/win/BUILD.gn
++++ b/build/config/win/BUILD.gn
+@@ -449,7 +449,6 @@ config("delayloads_except_dbghelp") {
+     "/DELAYLOAD:oleaut32.dll",
+     "/DELAYLOAD:pdh.dll",
+     "/DELAYLOAD:propsys.dll",
+-    "/DELAYLOAD:psapi.dll",
+     "/DELAYLOAD:rpcrt4.dll",
+     "/DELAYLOAD:rstrtmgr.dll",
+     "/DELAYLOAD:secur32.dll",

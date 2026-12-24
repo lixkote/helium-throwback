@@ -1,0 +1,14 @@
+# revert: Clean up kNotReachedIsFatal
+# rework 006c93b37f763acae4c48cc144765b420d6c7401
+
+diff --git a/components/crash/core/app/fallback_crash_handling_win.cc b/components/crash/core/app/fallback_crash_handling_win.cc
+--- a/components/crash/core/app/fallback_crash_handling_win.cc
++++ b/components/crash/core/app/fallback_crash_handling_win.cc
+@@ -65,7 +65,6 @@ bool SetupFallbackCrashHandling(const base::CommandLine& command_line) {
+       new FallbackCrashHandlerLauncher());
+ 
+   if (!fallback_launcher->Initialize(base_command_line, database_path)) {
+-    NOTREACHED();
+   }
+ 
+   // This is necessary because chrome_elf stubs out the

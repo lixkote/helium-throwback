@@ -1,0 +1,15 @@
+# revert: Deprecation message for XP and Vista
+# rework e89f8dfc6c46b79a391bfd6a0a8e0223eed01807
+
+diff --git a/chrome/browser/obsolete_system/obsolete_system_win.cc b/chrome/browser/obsolete_system/obsolete_system_win.cc
+--- a/chrome/browser/obsolete_system/obsolete_system_win.cc
++++ b/chrome/browser/obsolete_system/obsolete_system_win.cc
+@@ -23,7 +23,7 @@ base::win::Version GetRealOSVersion() {
+ }
+ 
+ bool IsObsoleteOsVersion() {
+-  return GetRealOSVersion() < base::win::Version::WIN10;
++  return false;
+ }
+ 
+ }  // namespace

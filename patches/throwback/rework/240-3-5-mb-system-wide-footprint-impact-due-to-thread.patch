@@ -1,0 +1,326 @@
+# revert: 3.5 MB system-wide footprint impact due to thread-locals in libANGLE    2021-07-23 17:23 PDT    070b8db9d03184bac4b8a80a3326e1b2b0506e0b
+# rework 070b8db9d03184bac4b8a80a3326e1b2b0506e0b
+
+diff --git a/third_party/angle/src/common/system_utils.cpp b/third_party/angle/src/common/system_utils.cpp
+--- a/third_party/angle/src/common/system_utils.cpp
++++ b/third_party/angle/src/common/system_utils.cpp
+@@ -18,6 +18,10 @@
+ #    include <pthread.h>
+ #endif
+ 
++#if defined(ANGLE_PLATFORM_WINDOWS)
++#    include <windows.h>
++#endif
++
+ namespace angle
+ {
+ std::string GetExecutableName()
+@@ -248,6 +252,25 @@ uint64_t GetCurrentThreadUniqueId()
+     }
+     return reinterpret_cast<uint64_t>(tlsValue);
+ }
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++// https://anglebug.com/42264979, similar to egl::GetCurrentThread() in libGLESv2/global_state.cpp
++uint64_t GetCurrentThreadUniqueId()
++{
++    static std::atomic<uint64_t> globalThreadSerial;
++    static DWORD tlsIndex;
++    static std::once_flag once;
++    std::call_once(once, []{
++      tlsIndex = TlsAlloc();
++    });
++    void *tlsValue = TlsGetValue(tlsIndex);
++    if (ANGLE_UNLIKELY(tlsValue == nullptr))
++    {
++        uint64_t threadId = ++globalThreadSerial;
++        auto result       = TlsSetValue(tlsIndex, reinterpret_cast<void *>(threadId));
++        return threadId;
++    }
++    return reinterpret_cast<uint64_t>(tlsValue);
++}
+ #else
+ uint64_t GetCurrentThreadUniqueId()
+ {
+diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
+--- a/third_party/angle/src/libANGLE/Context.cpp
++++ b/third_party/angle/src/libANGLE/Context.cpp
+@@ -68,6 +68,11 @@
+ #    include "common/tls.h"
+ #endif
+ 
++#if defined(ANGLE_PLATFORM_WINDOWS)
++#include "common/tls.h"
++#include <mutex>
++#endif
++
+ namespace gl
+ {
+ namespace
+@@ -658,6 +663,48 @@ void SetCurrentValidContextTLS(Context *context)
+ {
+     gCurrentValidContext = context;
+ }
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++
++// NOTE: Due to a bug in Apple's dyld loader, `thread_local` will cause
++// excessive memory use. Temporarily avoid it by using pthread's thread
++// local storage instead.
++
++angle::TLSIndex CurrentValidContextIndex = TLS_INVALID_INDEX;
++
++bool InitializeCurrentValidContextTLSIndexIfNecessary()
++{
++    static  std::once_flag once;
++    std::call_once(once, []{
++        ASSERT(CurrentValidContextIndex == TLS_INVALID_INDEX);
++        CurrentValidContextIndex = angle::CreateTLSIndex(nullptr);
++    });
++    return CurrentValidContextIndex != TLS_INVALID_INDEX;
++}
++
++// NOTE: This is not called from anywhere at the moment. This is
++// ok because it would be at the time the process is exiting, but
++// if that changes then this method will have to be used.
++void FreeCurrentValidContextTLSIndex()
++{
++    ASSERT(CurrentValidContextIndex != TLS_INVALID_INDEX);
++    angle::DestroyTLSIndex(CurrentValidContextIndex);
++    CurrentValidContextIndex = TLS_INVALID_INDEX;
++}
++
++Context *GetCurrentValidContextTLS()
++{
++    InitializeCurrentValidContextTLSIndexIfNecessary();
++    ASSERT(CurrentValidContextIndex != TLS_INVALID_INDEX);
++    return static_cast<Context *>(angle::GetTLSValue(CurrentValidContextIndex));
++}
++
++void SetCurrentValidContextTLS(Context *context)
++{
++    InitializeCurrentValidContextTLSIndexIfNecessary();
++    ASSERT(CurrentValidContextIndex != TLS_INVALID_INDEX);
++    angle::SetTLSValue(CurrentValidContextIndex, context);
++}
++
+ #else
+ thread_local Context *gCurrentValidContext = nullptr;
+ #endif
+@@ -675,6 +722,8 @@ extern void SetCurrentValidContext(Context *context)
+ 
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+     SetCurrentValidContextTLS(context);
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++    SetCurrentValidContextTLS(context);
+ #else
+     gCurrentValidContext = context;
+ #endif
+diff --git a/third_party/angle/src/libANGLE/Context.h b/third_party/angle/src/libANGLE/Context.h
+--- a/third_party/angle/src/libANGLE/Context.h
++++ b/third_party/angle/src/libANGLE/Context.h
+@@ -1212,6 +1212,9 @@ class Context final : public egl::LabeledObject, angle::NonCopyable, public angl
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+ extern Context *GetCurrentValidContextTLS();
+ extern void SetCurrentValidContextTLS(Context *context);
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++extern Context *GetCurrentValidContextTLS();
++extern void SetCurrentValidContextTLS(Context *context);
+ #else
+ extern thread_local Context *gCurrentValidContext;
+ #endif
+diff --git a/third_party/angle/src/libANGLE/Display.cpp b/third_party/angle/src/libANGLE/Display.cpp
+--- a/third_party/angle/src/libANGLE/Display.cpp
++++ b/third_party/angle/src/libANGLE/Display.cpp
+@@ -64,6 +64,11 @@
+ #    include "common/tls.h"
+ #endif
+ 
++#if defined(ANGLE_PLATFORM_WINDOWS)
++#    include <windows.h>
++#    include "common/tls.h"
++#endif
++
+ #if defined(ANGLE_ENABLE_D3D9) || defined(ANGLE_ENABLE_D3D11)
+ #    include "libANGLE/renderer/d3d/DisplayD3D.h"
+ #endif
+@@ -182,6 +187,31 @@ void SetDisplayTLS(TLSData *tlsData)
+     ASSERT(DisplayIndex != TLS_INVALID_INDEX);
+     angle::SetTLSValue(DisplayIndex, tlsData);
+ }
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++// TODO(http://anglebug.com/42264979): Due to a bug in Apple's dyld loader, `thread_local` will
++// cause excessive memory use. Temporarily avoid it by using pthread's thread local storage instead.
++static angle::TLSIndex GetDisplayTLSIndex()
++{
++    static angle::TLSIndex DisplayIndex = TLS_INVALID_INDEX;
++    static std::once_flag once;
++    std::call_once(once, []{
++      ASSERT(DisplayIndex == TLS_INVALID_INDEX);
++      DisplayIndex = angle::CreateTLSIndex(nullptr);
++    });
++    return DisplayIndex;
++}
++TLSData *GetDisplayTLS()
++{
++    angle::TLSIndex DisplayIndex = GetDisplayTLSIndex();
++    ASSERT(DisplayIndex != TLS_INVALID_INDEX);
++    return static_cast<TLSData *>(angle::GetTLSValue(DisplayIndex));
++}
++void SetDisplayTLS(TLSData *tlsData)
++{
++    angle::TLSIndex DisplayIndex = GetDisplayTLSIndex();
++    ASSERT(DisplayIndex != TLS_INVALID_INDEX);
++    angle::SetTLSValue(DisplayIndex, tlsData);
++}
+ #else
+ // Tail calls generated during execution of the entry point, to be run at the end of the entry
+ // point.  gTLSData->unlockedTailCall.run() is called at the end of any EGL entry point that is
+@@ -3151,7 +3181,7 @@ void Display::InitTLS()
+ {
+     TLSData *tlsData = new TLSData;
+ 
+-#if defined(ANGLE_PLATFORM_APPLE)
++#if defined(ANGLE_PLATFORM_WINDOWS) || defined(ANGLE_PLATFORM_APPLE)
+     SetDisplayTLS(tlsData);
+ #else
+     gDisplayTLS = tlsData;
+diff --git a/third_party/angle/src/libGLESv2/global_state.cpp b/third_party/angle/src/libGLESv2/global_state.cpp
+--- a/third_party/angle/src/libGLESv2/global_state.cpp
++++ b/third_party/angle/src/libGLESv2/global_state.cpp
+@@ -20,6 +20,10 @@
+ #if defined(ANGLE_PLATFORM_APPLE)
+ #    include <dispatch/dispatch.h>
+ #endif
++#if defined(ANGLE_PLATFORM_WINDOWS)
++//#include <dispatch/dispatch.h>
++#endif
++
+ namespace egl
+ {
+ namespace
+@@ -54,6 +58,8 @@ Thread *AllocateCurrentThread()
+         thread = new Thread();
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+         SetCurrentThreadTLS(thread);
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++    SetCurrentThreadTLS(thread);
+ #else
+         gCurrentThread = thread;
+ #endif
+@@ -122,6 +128,47 @@ void SetCurrentThreadTLS(Thread *thread)
+ {
+     gCurrentThread = thread;
+ }
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++
++// NOTE: Due to a bug in Apple's dyld loader, `thread_local` will cause
++// excessive memory use. Temporarily avoid it by using pthread's thread
++// local storage instead.
++
++angle::TLSIndex CurrentThreadIndex = TLS_INVALID_INDEX;
++
++bool InitializeCurrentThreadTLSIndexIfNecessary()
++{
++    static std::once_flag once;
++    std::call_once(once, []{
++        ASSERT(CurrentThreadIndex == TLS_INVALID_INDEX);
++        CurrentThreadIndex = angle::CreateTLSIndex(nullptr);
++    });
++    return CurrentThreadIndex != TLS_INVALID_INDEX;
++}
++
++// NOTE: This is not called from anywhere at the moment. This is
++// ok because it would be at the time the process is exiting, but
++// if that changes then this method will have to be used.
++void FreeCurrentThreadTLSIndex()
++{
++    ASSERT(CurrentThreadIndex != TLS_INVALID_INDEX);
++    angle::DestroyTLSIndex(CurrentThreadIndex);
++    CurrentThreadIndex = TLS_INVALID_INDEX;
++}
++
++Thread *GetCurrentThreadTLS()
++{
++    InitializeCurrentThreadTLSIndexIfNecessary();
++    ASSERT(CurrentThreadIndex != TLS_INVALID_INDEX);
++    return static_cast<Thread *>(angle::GetTLSValue(CurrentThreadIndex));
++}
++
++void SetCurrentThreadTLS(Thread *thread)
++{
++    InitializeCurrentThreadTLSIndexIfNecessary();
++    ASSERT(CurrentThreadIndex != TLS_INVALID_INDEX);
++    angle::SetTLSValue(CurrentThreadIndex, thread);
++}
+ #else
+ thread_local Thread *gCurrentThread = nullptr;
+ #endif
+@@ -142,6 +189,8 @@ ANGLE_NO_SANITIZE_MEMORY ANGLE_NO_SANITIZE_THREAD Thread *GetCurrentThread()
+ {
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+     Thread *current = GetCurrentThreadTLS();
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++    Thread *current = GetCurrentThreadTLS();
+ #else
+     Thread *current = gCurrentThread;
+ #endif
+@@ -152,6 +201,8 @@ void SetContextCurrent(Thread *thread, gl::Context *context)
+ {
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+     Thread *currentThread = GetCurrentThreadTLS();
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++    Thread *currentThread = GetCurrentThreadTLS();
+ #else
+     Thread *currentThread = gCurrentThread;
+ #endif
+@@ -215,7 +266,8 @@ namespace
+ 
+ void DeallocateCurrentThread()
+ {
+-    SafeDelete(gCurrentThread);
++    Thread *current = GetCurrentThreadTLS();
++    SafeDelete(current);
+ }
+ 
+ bool InitializeProcess()
+diff --git a/third_party/angle/src/libGLESv2/global_state.h b/third_party/angle/src/libGLESv2/global_state.h
+--- a/third_party/angle/src/libGLESv2/global_state.h
++++ b/third_party/angle/src/libGLESv2/global_state.h
+@@ -25,6 +25,10 @@
+ #    include "common/tls.h"
+ #endif
+ 
++#if defined(ANGLE_PLATFORM_WINDOWS)
++#include "common/tls.h"
++#endif
++
+ #include <mutex>
+ 
+ namespace egl
+@@ -35,6 +39,9 @@ class Thread;
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+ extern Thread *GetCurrentThreadTLS();
+ extern void SetCurrentThreadTLS(Thread *thread);
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++extern Thread *GetCurrentThreadTLS();
++extern void SetCurrentThreadTLS(Thread *thread);
+ #else
+ extern thread_local Thread *gCurrentThread;
+ #endif
+@@ -119,6 +126,8 @@ ANGLE_INLINE Context *GetGlobalContext()
+ {
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+     egl::Thread *currentThread = egl::GetCurrentThreadTLS();
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++    egl::Thread *currentThread = egl::GetCurrentThreadTLS();
+ #else
+     egl::Thread *currentThread = egl::gCurrentThread;
+ #endif
+@@ -138,6 +147,8 @@ ANGLE_INLINE Context *GetValidGlobalContext()
+ 
+ #if defined(ANGLE_PLATFORM_APPLE) || defined(ANGLE_USE_STATIC_THREAD_LOCAL_VARIABLES)
+     return GetCurrentValidContextTLS();
++#elif defined(ANGLE_PLATFORM_WINDOWS)
++    return GetCurrentValidContextTLS();
+ #else
+     return gCurrentValidContext;
+ #endif

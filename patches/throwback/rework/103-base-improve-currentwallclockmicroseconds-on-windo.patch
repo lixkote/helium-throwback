@@ -1,0 +1,41 @@
+# revert: base: Improve CurrentWallclockMicroseconds() on Windows
+# rework a4201e4470e68498f2d885c5693f51d572e4c896
+
+diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/time/time_win.cc b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/time/time_win.cc
+--- a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/time/time_win.cc
++++ b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/time/time_win.cc
+@@ -79,7 +79,14 @@ FILETIME MicrosecondsToFileTime(int64_t us) {
+ 
+ int64_t CurrentWallclockMicroseconds() {
+   FILETIME ft;
+-  ::GetSystemTimePreciseAsFileTime(&ft);
++typedef void(WINAPI* GetSystemTimeAsFileTimePtr)(LPFILETIME);
++
++  GetSystemTimeAsFileTimePtr fp;
++    fp = (GetSystemTimeAsFileTimePtr)(void*)GetProcAddress(
++        GetModuleHandleW(L"kernel32.dll"), "GetSystemTimePreciseAsFileTime");
++    if (fp == nullptr)
++      fp = GetSystemTimeAsFileTime;
++  fp(&ft);
+   return FileTimeToMicroseconds(ft);
+ }
+ 
+diff --git a/base/time/time_win.cc b/base/time/time_win.cc
+--- a/base/time/time_win.cc
++++ b/base/time/time_win.cc
+@@ -82,7 +82,14 @@ FILETIME MicrosecondsToFileTime(int64_t us) {
+ 
+ int64_t CurrentWallclockMicroseconds() {
+   FILETIME ft;
+-  ::GetSystemTimePreciseAsFileTime(&ft);
++typedef void(WINAPI* GetSystemTimeAsFileTimePtr)(LPFILETIME);
++
++  GetSystemTimeAsFileTimePtr fp;
++    fp = (GetSystemTimeAsFileTimePtr)(void*)GetProcAddress(
++        GetModuleHandleW(L"kernel32.dll"), "GetSystemTimePreciseAsFileTime");
++    if (fp == nullptr)
++      fp = GetSystemTimeAsFileTime;
++  fp(&ft);
+   return FileTimeToMicroseconds(ft);
+ }
+ 

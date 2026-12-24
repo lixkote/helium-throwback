@@ -1,0 +1,44 @@
+# revert: Enable MojoIpcz by default on most platforms
+# rework 4d7d662656d266ee915192ec60e6c1b7c0e9ccd0
+
+diff --git a/mojo/core/embedder/embedder.cc b/mojo/core/embedder/embedder.cc
+--- a/mojo/core/embedder/embedder.cc
++++ b/mojo/core/embedder/embedder.cc
+@@ -47,12 +47,7 @@ namespace mojo::core {
+ namespace {
+ 
+ #if BUILDFLAG(MOJO_SUPPORT_LEGACY_CORE)
+-#if BUILDFLAG(IS_CHROMEOS) && !defined(ENABLE_IPCZ_ON_CHROMEOS)
+ std::atomic<bool> g_mojo_ipcz_enabled{false};
+-#else
+-// Default to enabled even if InitFeatures() is never called.
+-std::atomic<bool> g_mojo_ipcz_enabled{true};
+-#endif
+ 
+ bool g_mojo_ipcz_force_disabled = false;
+ 
+diff --git a/mojo/core/embedder/features.cc b/mojo/core/embedder/features.cc
+--- a/mojo/core/embedder/features.cc
++++ b/mojo/core/embedder/features.cc
+@@ -24,11 +24,7 @@ const char kSuppressEventfdUpgradeForWebview[] =
+         // BUILDFLAG(IS_ANDROID)
+ 
+ #if BUILDFLAG(MOJO_SUPPORT_LEGACY_CORE)
+-#if BUILDFLAG(IS_CHROMEOS)
+ BASE_FEATURE(kMojoIpcz, base::FEATURE_DISABLED_BY_DEFAULT);
+-#else
+-BASE_FEATURE(kMojoIpcz, base::FEATURE_ENABLED_BY_DEFAULT);
+-#endif
+ #endif  // BUILDFLAG(MOJO_SUPPORT_LEGACY_CORE)
+ 
+ BASE_FEATURE(kMojoIpczMemV2, base::FEATURE_DISABLED_BY_DEFAULT);
+diff --git a/mojo/features.gni b/mojo/features.gni
+--- a/mojo/features.gni
++++ b/mojo/features.gni
+@@ -15,5 +15,5 @@ declare_args() {
+   # When this is true, ipcz-based Mojo Core can be disabled by disabling the
+   # MojoIpcz feature flag. When this is false, ipcz-based Mojo Core is used
+   # unconditionally.
+-  mojo_support_legacy_core = false
++  mojo_support_legacy_core = is_win
+ }
