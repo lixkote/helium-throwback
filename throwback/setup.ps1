@@ -9,7 +9,7 @@ $VsInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
-function Install-Pkg($id, $extra) {
+function Install-Pkg($id, $extra = @()) {
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw "No winget, install $id by hand and run this again" }
     # 0x8A15002B = already installed, nothing newer. 3010 = wants a reboot
     $ErrorActionPreference = 'Continue'
