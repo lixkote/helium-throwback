@@ -1,0 +1,105 @@
+# werror crap from the rework locks, the libxml one was a real overflow
+
+diff --git a/third_party/libc++/src/src/support/win32/thread_win32.cpp b/third_party/libc++/src/src/support/win32/thread_win32.cpp
+--- a/third_party/libc++/src/src/support/win32/thread_win32.cpp
++++ b/third_party/libc++/src/src/support/win32/thread_win32.cpp
+@@ -1154,7 +1154,7 @@
+ #endif
+ 
+ // Execute Once
+-static inline _LIBCPP_HIDE_FROM_ABI BOOL CALLBACK
++[[maybe_unused]] static inline _LIBCPP_HIDE_FROM_ABI BOOL CALLBACK
+ __libcpp_init_once_execute_once_thunk(PINIT_ONCE __init_once, PVOID __parameter, PVOID* __context) {
+   static_cast<void>(__init_once);
+   static_cast<void>(__context);
+diff --git a/third_party/abseil-cpp/absl/synchronization/internal/win32_waiter.cc b/third_party/abseil-cpp/absl/synchronization/internal/win32_waiter.cc
+--- a/third_party/abseil-cpp/absl/synchronization/internal/win32_waiter.cc
++++ b/third_party/abseil-cpp/absl/synchronization/internal/win32_waiter.cc
+@@ -213,7 +213,7 @@
+             // the exclusive bit is just below the share count here.
+             //
+             NewValue.Value = (OldValue.Value - EX_PUSH_LOCK_EXCLUSIVE) &
+-                             ~EX_PUSH_LOCK_EXCLUSIVE;
++                             ~static_cast<ULONG_PTR>(EX_PUSH_LOCK_EXCLUSIVE);
+             NewValue.Ptr = InterlockedCompareExchangePointer (&PushLock->Ptr,
+                                                               NewValue.Ptr,
+                                                               OldValue.Ptr);
+diff --git a/third_party/boringssl/src/crypto/thread_win.cc b/third_party/boringssl/src/crypto/thread_win.cc
+--- a/third_party/boringssl/src/crypto/thread_win.cc
++++ b/third_party/boringssl/src/crypto/thread_win.cc
+@@ -123,7 +123,7 @@
+     BOOLEAN Exclusive;
+ } EX_PUSH_LOCK_WAIT_BLOCK;
+ 
+-static VOID
++[[maybe_unused]] static VOID
+ FORCEINLINE
+ ExInitializePushLock (
+      IN PEX_PUSH_LOCK PushLock
+diff --git a/third_party/libxml/src/threads.c b/third_party/libxml/src/threads.c
+--- a/third_party/libxml/src/threads.c
++++ b/third_party/libxml/src/threads.c
+@@ -515,10 +515,8 @@
+         memcpy(&onceControl, &tmp, sizeof(tmp));
+     }
+ #elif defined(HAVE_WIN32_THREADS)
+-    {
+-        INIT_ONCE tmp = INIT_ONCE_STATIC_INIT;
+-        memcpy(&onceControl, &tmp, sizeof(tmp));
+-    }
++    // its a plain long now, INIT_ONCE is 8 bytes on x64
++    onceControl = 0;
+ #else
+     onceControl = 0;
+ #endif
+diff --git a/chrome/chrome_elf/nt_registry/nt_registry.cc b/chrome/chrome_elf/nt_registry/nt_registry.cc
+--- a/chrome/chrome_elf/nt_registry/nt_registry.cc
++++ b/chrome/chrome_elf/nt_registry/nt_registry.cc
+@@ -87,9 +87,10 @@
+   UNSAFE_TODO(::wcsncat(g_kRegPathHKCU, L"\\",
+                         (nt::g_kRegMaxPathLen - ::wcslen(g_kRegPathHKCU))));
+   // Keep the sid string as well.
+-  wchar_t* ptr = ::wcsrchr(current_user_reg_path.Buffer, L'\\');
+-  ptr++;
+-  ::wcsncpy(g_current_user_sid_string, ptr, nt::g_kRegMaxPathLen);
++  wchar_t* ptr = UNSAFE_TODO(::wcsrchr(current_user_reg_path.Buffer, L'\\'));
++  UNSAFE_TODO(ptr++);
++  UNSAFE_TODO(
++      ::wcsncpy(g_current_user_sid_string, ptr, nt::g_kRegMaxPathLen));
+   ::RtlFreeUnicodeString(&current_user_reg_path);
+ 
+   // Figure out if this is a system or user install.
+@@ -1085,7 +1086,8 @@
+   std::vector<BYTE> buffer(size_needed);
+   do {
+     buffer.resize(size_needed);
+-    key_info = reinterpret_cast<KEY_FULL_INFORMATION*>(buffer.data());
++    key_info =
++        UNSAFE_TODO(reinterpret_cast<KEY_FULL_INFORMATION*>(buffer.data()));
+ 
+     ntstatus = ::NtQueryKey(key, KeyFullInformation, key_info, size_needed,
+                             &size_needed);
+@@ -1120,7 +1122,8 @@
+   std::vector<BYTE> buffer(size_needed);
+   do {
+     buffer.resize(size_needed);
+-    subkey_info = reinterpret_cast<KEY_BASIC_INFORMATION*>(buffer.data());
++    subkey_info =
++        UNSAFE_TODO(reinterpret_cast<KEY_BASIC_INFORMATION*>(buffer.data()));
+ 
+     ntstatus = ::NtEnumerateKey(key, subkey_index, KeyBasicInformation,
+                                 subkey_info, size_needed, &size_needed);
+@@ -1135,9 +1138,11 @@
+   // NOTE: NameLength is size of Name array in bytes.  Name array is also
+   //       NOT null terminated!
+   BYTE* name = reinterpret_cast<BYTE*>(subkey_info->Name);
+-  std::vector<BYTE> content(name, name + subkey_info->NameLength);
++  std::vector<BYTE> content(name,
++                            UNSAFE_TODO(name + subkey_info->NameLength));
+   EnsureTerminatedSZ(&content, false);
+-  out_subkey_name->assign(reinterpret_cast<wchar_t*>(content.data()));
++  out_subkey_name->assign(
++      UNSAFE_TODO(reinterpret_cast<wchar_t*>(content.data())));
+ 
+   return true;
+ }
