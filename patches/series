@@ -857,3 +857,4 @@ throwback/rework/357-rust02.patch
 throwback/merge-fixups.patch
 throwback/branding.patch
 throwback/gn-fixups.patch
+throwback/no-d3dcompiler-43.patch

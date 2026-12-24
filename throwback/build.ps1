@@ -127,7 +127,8 @@ try {
         RunLog python -c 'from scripts import gn; gn.gen()'
     }
     $j = if ($Jobs) { "'$Jobs'" } else { 'None' }
-    RunLog python -c "from scripts import gn; gn.autoninja(gn.RELEASE_TARGETS, $j)"
+    # keep going, so one run shows all the errors
+    RunLog python -c "from scripts import gn; gn.autoninja(('-k', '0', *gn.RELEASE_TARGETS), $j)"
     RunLog python package.py
 } finally {
     Pop-Location
