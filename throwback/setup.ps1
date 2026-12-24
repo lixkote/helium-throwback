@@ -39,6 +39,15 @@ function Test-Vs {
     $vs -and (Test-Path "$Kits\Include\10.0.28000.0\um\dcomp.h")
 }
 
+function Clear-VsProcesses {
+    # vs installer bails with 8006 when any of these run
+    while (Get-Process devenv, Blend -ErrorAction SilentlyContinue) {
+        Read-Host 'Save your work and close Visual Studio, then press Enter'
+    }
+    Get-Process MSBuild, VBCSCompiler, vctip, mspdbsrv, 'ServiceHub*', PerfWatson2 -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run -Setup from an elevated PowerShell' }
 
@@ -64,7 +73,15 @@ if (-not (Test-Vs)) {
     $vs = Get-Vs
     if ($vs) {
         # vs is there, just add the missing parts
-        $p = Start-Process "$VsInstaller\setup.exe" -Wait -PassThru -ArgumentList "modify --installPath `"$vs`" --config `"$config`" --includeRecommended --passive --norestart"
+        $modify = "modify --installPath `"$vs`" --config `"$config`" --includeRecommended --passive --norestart"
+        foreach ($try in 1..3) {
+            Clear-VsProcesses
+            $p = Start-Process "$VsInstaller\setup.exe" -Wait -PassThru -ArgumentList $modify
+            if ($p.ExitCode -ne 8006) { break }
+            Write-Host 'Visual Studio is still busy, trying again'
+            Start-Sleep 5
+        }
+        if ($p.ExitCode -eq 8006) { throw 'Something keeps Visual Studio open, reboot and run -Setup first thing' }
         if ($p.ExitCode -notin 0, 3010) { throw "Visual Studio installer failed ($($p.ExitCode))" }
     } else {
         # no quotes around the path, ps5 eats them. -Root has no spaces anyway

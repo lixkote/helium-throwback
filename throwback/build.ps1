@@ -16,12 +16,20 @@ $Hw = Join-Path $Root 'helium-windows'
 $Core = Join-Path $Hw 'helium-chromium'
 $Src = Join-Path $Hw 'build\src'
 $Ninja = Join-Path $Src 'out\Default\build.ninja'
+$Log = Join-Path $Root 'build.log'
 
 function Run {
     # native stderr is not an error
     $ErrorActionPreference = 'Continue'
     & $args[0] @($args | Select-Object -Skip 1)
     if ($LASTEXITCODE -ne 0) { throw "$($args -join ' ') failed ($LASTEXITCODE)" }
+}
+
+function RunLog {
+    # start-transcript misses native output on ps5
+    $ErrorActionPreference = 'Continue'
+    & $args[0] @($args | Select-Object -Skip 1) 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $Log -Append | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "$($args -join ' ') failed ($LASTEXITCODE), log is in $Log" }
 }
 
 if ($Root -match '\s') { throw 'No spaces in -Root, chromium hates them' }
@@ -59,18 +67,20 @@ if (-not (Test-Path $Src)) {
     Run git -C $Core checkout -q --detach FETCH_HEAD
 }
 
+$env:PYTHONUNBUFFERED = 1
+$env:PYTHONIOENCODING = 'utf-8'
 Push-Location $Hw
 try {
     if (Test-Path $Ninja) {
         Write-Host 'Continuing the build'
         $j = if ($Jobs) { "'$Jobs'" } else { 'None' }
-        Run python -c "from scripts import gn; gn.autoninja(gn.RELEASE_TARGETS, $j)"
+        RunLog python -c "from scripts import gn; gn.autoninja(gn.RELEASE_TARGETS, $j)"
     } elseif ($Jobs) {
-        Run python build.py -j $Jobs
+        RunLog python build.py -j $Jobs
     } else {
-        Run python build.py
+        RunLog python build.py
     }
-    Run python package.py
+    RunLog python package.py
 } finally {
     Pop-Location
 }
