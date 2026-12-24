@@ -5,6 +5,8 @@ param(
     [string]$Root = "$env:SystemDrive\ht",
     [switch]$Setup,
     [switch]$Clean,
+    # thin lto wants about 45 gb for one link, off by default when there is less ram
+    [switch]$Lto,
     [int]$Jobs
 )
 $ErrorActionPreference = 'Stop'
@@ -68,6 +70,12 @@ if (-not (Get-Command python.exe -ErrorAction SilentlyContinue)) { throw 'No pyt
 $SevenZip = Find-7z
 if (-not $SevenZip) { throw 'No 7-Zip 24.05 or newer, run with -Setup first' }
 
+# python.org only ships python.exe, without python3.exe next to it gn gets the store stub
+$PyExe = python -c 'import sys; print(sys.executable)'
+$Py3 = Join-Path (Split-Path $PyExe) 'python3.exe'
+if (-not (Test-Path $Py3)) { Copy-Item $PyExe $Py3 }
+$env:PATH = "$(Split-Path $PyExe);$env:PATH"
+
 # tree from before the journal existed, everything up to 068 is in there
 if ((Test-Path "$Src\chrome\test\enterprise\e2e\infra\installer_data.rej") -and -not (Test-Path $State)) {
     New-Item -ItemType Directory $State | Out-Null
@@ -111,7 +119,12 @@ try {
     Step version 'from scripts import source; source.set_version()'
     Step resources 'from scripts import source, remoteexec; source.copy_resources(); remoteexec.configure()'
     if (-not (Test-Path $Ninja)) {
-        RunLog python -c 'from scripts import gn; gn.write_args(False, False); gn.gen()'
+        RunLog python -c 'from scripts import gn; gn.write_args(False, False)'
+        $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
+        if (-not $Lto -and $ram -lt 60) {
+            Add-Content -Encoding Ascii "$Src\out\Default\args.gn" "`nuse_thin_lto=false"
+        }
+        RunLog python -c 'from scripts import gn; gn.gen()'
     }
     $j = if ($Jobs) { "'$Jobs'" } else { 'None' }
     RunLog python -c "from scripts import gn; gn.autoninja(gn.RELEASE_TARGETS, $j)"

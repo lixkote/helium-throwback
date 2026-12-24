@@ -60,6 +60,17 @@ def fetch(url, timeout=20, retries=3):
     return read()
 
 
+def unzstd(data):
+    """Returns the decompressed data"""
+    try:
+        # python 3.14 has it built in, no zstd.exe on windows
+        from compression import zstd # pylint: disable=import-outside-toplevel
+    except ImportError:
+        return subprocess.run(['zstd', '-d', '-q', '-c'], input=data, stdout=subprocess.PIPE,
+                              check=True).stdout
+    return zstd.decompress(data)
+
+
 def main():
     """CLI entrypoint"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -76,9 +87,7 @@ def main():
             return 0
 
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(['zstd', '-d', '-q', '-f', '-o', partial],
-                       input=fetch(f'{base}/{entry["file"]}', timeout=120),
-                       check=True)
+        partial.write_bytes(unzstd(fetch(f'{base}/{entry["file"]}', timeout=120)))
         partial.replace(args.output)
     except Exception as error: # pylint: disable=broad-except
         print(f'no pgo profile, since it could not be fetched: {error}')
