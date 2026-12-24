@@ -1,0 +1,15 @@
+# swiftshader deps landed in a mac block, gn parses that on windows too
+
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -1517,9 +1517,6 @@ if (is_win) {
+     # to run dump_syms or archive dSYMs in a component build, where all of the
+     # interesting symbols and debug info are tucked away in other libraries
+     # beyond the set explicitly listed here.
+-        "//third_party/swiftshader/src/OpenGL/libEGL:swiftshader_libEGL",
+-        "//third_party/swiftshader/src/OpenGL/libGLESv2:swiftshader_libGLESv2",
+-
+     # This list must be updated with the two targets' deps list below, and
+     # the list of _dsyms in :chrome_dsym_archive.
+     _chrome_symbols_sources = [

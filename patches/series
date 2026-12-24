@@ -856,3 +856,4 @@ throwback/rework/356-rust01.patch
 throwback/rework/357-rust02.patch
 throwback/merge-fixups.patch
 throwback/branding.patch
+throwback/gn-fixups.patch
