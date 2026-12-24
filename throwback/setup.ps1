@@ -4,6 +4,8 @@ param([Parameter(Mandatory)][string]$Hw)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+. "$PSScriptRoot\7z.ps1"
+
 $Kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
 $VsInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 
@@ -53,7 +55,11 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 
 Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' LongPathsEnabled 1 -Type DWord
 
-if (-not (Test-Path 'HKLM:\SOFTWARE\7-Zip')) { Step '7-Zip'; Install-Pkg 7zip.7zip }
+if (-not (Find-7z)) {
+    Step '7-Zip'
+    Install-Pkg 7zip.7zip
+    if (-not (Find-7z)) { throw 'Need 7-Zip 24.05 or newer, get it from 7-zip.org and run -Setup again' }
+}
 
 if (-not (Test-Python)) {
     Step 'Python'

@@ -9,6 +9,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+. "$PSScriptRoot\7z.ps1"
+
 # helium-windows commit this was made against
 $HwCommit = 'a2c0cdd211aee6263fe5c26de1af7702d48d2a2a'
 $Fork = Split-Path -Parent $PSScriptRoot
@@ -52,6 +54,8 @@ if ($Setup) {
 }
 
 if (-not (Get-Command python.exe -ErrorAction SilentlyContinue)) { throw 'No python, run with -Setup first' }
+$SevenZip = Find-7z
+if (-not $SevenZip) { throw 'No 7-Zip 24.05 or newer, run with -Setup first' }
 
 # half prepared tree cant be patched again, downloads stay cached
 if ((Test-Path $Src) -and ($Clean -or -not (Test-Path $Ninja))) {
@@ -76,9 +80,9 @@ try {
         $j = if ($Jobs) { "'$Jobs'" } else { 'None' }
         RunLog python -c "from scripts import gn; gn.autoninja(gn.RELEASE_TARGETS, $j)"
     } elseif ($Jobs) {
-        RunLog python build.py -j $Jobs
+        RunLog python build.py --7z-path $SevenZip -j $Jobs
     } else {
-        RunLog python build.py
+        RunLog python build.py --7z-path $SevenZip
     }
     RunLog python package.py
 } finally {
