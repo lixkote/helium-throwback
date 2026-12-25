@@ -1,0 +1,19 @@
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -252,6 +252,7 @@
+   if (is_webgl2) {
+     switch (angle_impl) {
+       case Impl::kNone:        return Uma::kWebGL2_None;
++      case Impl::kD3D9:        return Uma::kWebGL2_D3D9;
+       case Impl::kD3D11:       return Uma::kWebGL2_D3D11;
+       case Impl::kOpenGL:      return Uma::kWebGL2_OpenGL;
+       case Impl::kOpenGLES:    return Uma::kWebGL2_OpenGLES;
+@@ -265,6 +266,7 @@
+   } else {
+     switch (angle_impl) {
+       case Impl::kNone:        return Uma::kWebGL1_None;
++      case Impl::kD3D9:        return Uma::kWebGL1_D3D9;
+       case Impl::kD3D11:       return Uma::kWebGL1_D3D11;
+       case Impl::kOpenGL:      return Uma::kWebGL1_OpenGL;
+       case Impl::kOpenGLES:    return Uma::kWebGL1_OpenGLES;
