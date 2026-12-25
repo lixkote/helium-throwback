@@ -7,7 +7,9 @@ param(
     [switch]$Clean,
     # thin lto wants about 45 gb for one link, off by default when there is less ram
     [switch]$Lto,
-    [int]$Jobs
+    [int]$Jobs,
+    # stop after this many failed steps, 0 is never
+    [int]$MaxFail
 )
 $ErrorActionPreference = 'Stop'
 
@@ -128,7 +130,7 @@ try {
     }
     $j = if ($Jobs) { "'$Jobs'" } else { 'None' }
     # keep going, so one run shows all the errors
-    RunLog python -c "from scripts import gn; gn.autoninja(('-k', '0', *gn.RELEASE_TARGETS), $j)"
+    RunLog python -c "from scripts import gn; gn.autoninja(('-k', '$MaxFail', *gn.RELEASE_TARGETS), $j)"
     RunLog python package.py
 } finally {
     Pop-Location
