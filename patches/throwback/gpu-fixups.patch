@@ -1,0 +1,13 @@
+# 065 lost the use_gl line
+
+diff --git a/gpu/config/gpu_util.cc b/gpu/config/gpu_util.cc
+--- a/gpu/config/gpu_util.cc
++++ b/gpu/config/gpu_util.cc
+@@ -628,6 +628,7 @@
+ 
+     use_software_gl = gl::IsSoftwareGLImplementation(*requested_impl);
+     if (use_software_gl) {
++      std::string use_gl = command_line->GetSwitchValueASCII(switches::kUseGL);
+       std::string use_angle =
+           command_line->GetSwitchValueASCII(switches::kUseANGLE);
+       if (use_gl == gl::kGLImplementationSwiftShaderForWebGLName ||

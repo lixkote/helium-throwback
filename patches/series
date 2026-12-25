@@ -860,3 +860,4 @@ throwback/gn-fixups.patch
 throwback/no-d3dcompiler-43.patch
 throwback/win-werror-fixups.patch
 throwback/no-werror.patch
+throwback/gpu-fixups.patch
