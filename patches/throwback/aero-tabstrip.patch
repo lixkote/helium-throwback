@@ -1,0 +1,27 @@
+diff --git a/chrome/browser/ui/views/frame/themed_background.cc b/chrome/browser/ui/views/frame/themed_background.cc
+--- a/chrome/browser/ui/views/frame/themed_background.cc
++++ b/chrome/browser/ui/views/frame/themed_background.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <optional>
+ 
++#include "build/build_config.h"
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+@@ -57,6 +58,15 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_WIN)
++  // dont paint over aero, only theme images go on top
++  if (theme_choice_ == kFrameTheme && view->GetWidget() &&
++      view->GetWidget()->ShouldWindowContentsBeTransparent()) {
++    PaintThemeCustomImage(canvas, view, browser_view_, theme_choice_);
++    return;
++  }
++#endif
++
+   PaintBackground(canvas, view, browser_view_, theme_choice_);
+ }
+ 
