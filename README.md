@@ -13,7 +13,7 @@
 - its own name, icon and profile folder, so it can sit next to normal Helium
 
 > [!WARNING]
-> Work in progress, not compiled or tested yet. There are no auto updates
+> There are no auto updates, and i do not promise ANY support/updates. Use at your own discretion
 
 ## Building
 Needs Windows 11 x64, 32 GB of RAM and about 120 GB free on an SSD
