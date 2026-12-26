@@ -1,0 +1,81 @@
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -1002,9 +1002,17 @@
+       tabstrip_bounds =
+           SlideBoundsFromTop(tabstrip_bounds, zen.top_chrome_ratio);
+       if (tabstrip_bounds.height() > 0) {
+-        const int default_tabstrip_toolbar_overlap =
++        int default_tabstrip_toolbar_overlap =
+             ScaleExtent(GetLayoutConstant(LayoutConstant::kHeliumBasePadding),
+                         zen.top_chrome_ratio);
++#if BUILDFLAG(IS_WIN)
++        // keep the gap under the tabs on aero
++        if (views().browser_view->GetWidget() &&
++            views().browser_view->GetWidget()
++                ->ShouldWindowContentsBeTransparent()) {
++          default_tabstrip_toolbar_overlap = 0;
++        }
++#endif
+         params.SetTop(tabstrip_bounds.bottom() -
+                       default_tabstrip_toolbar_overlap);
+       }
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+@@ -430,8 +430,10 @@
+     const int inset = (base::win::GetVersion() < base::win::Version::WIN8)
+                           ? kWin7GlassInset
+                           : 0;
+-    *insets = gfx::Insets::TLBR(tabstrip_region_bottom + inset, inset,
+-                                inset, inset);
++    // the light line of the glass edge shows above the toolbar, the dark one
++    // hides under it
++    *insets = gfx::Insets::TLBR(tabstrip_region_bottom + 1, inset, inset,
++                                inset);
+   }
+   return true;
+ }
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_title.cc b/chrome/browser/ui/views/tabs/tab/tab_title.cc
+--- a/chrome/browser/ui/views/tabs/tab/tab_title.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_title.cc
+@@ -4,9 +4,11 @@
+ 
+ #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
+ 
++#include "build/build_config.h"
+ #include "chrome/browser/win/mica_titlebar.h"
+ #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/views/widget/widget.h"
+ 
+ TabTitle::TabTitle() {
+   SetHorizontalAlignment(gfx::ALIGN_TO_HEAD);
+@@ -24,5 +26,14 @@
+   SetCollapseWhenHidden(true);
+ }
+ 
++void TabTitle::OnThemeChanged() {
++  views::Label::OnThemeChanged();
++#if BUILDFLAG(IS_WIN)
++  // cleartype on glass looks bold and broken
++  SetSubpixelRenderingEnabled(
++      !GetWidget() || !GetWidget()->ShouldWindowContentsBeTransparent());
++#endif
++}
++
+ BEGIN_METADATA(TabTitle)
+ END_METADATA
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_title.h b/chrome/browser/ui/views/tabs/tab/tab_title.h
+--- a/chrome/browser/ui/views/tabs/tab/tab_title.h
++++ b/chrome/browser/ui/views/tabs/tab/tab_title.h
+@@ -13,6 +13,9 @@
+   METADATA_HEADER(TabTitle, views::Label)
+  public:
+   TabTitle();
++
++  // views::Label:
++  void OnThemeChanged() override;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_TITLE_H_
