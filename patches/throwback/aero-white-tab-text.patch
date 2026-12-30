@@ -1,0 +1,52 @@
+diff --git a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -11,6 +11,7 @@
+ #include "base/i18n/rtl.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/numerics/safe_conversions.h"
++#include "build/build_config.h"
+ #include "cc/paint/paint_flags.h"
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -38,6 +39,10 @@
+ #include "ui/views/controls/separator.h"
+ #include "ui/views/widget/widget.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include "base/win/windows_version.h"
++#endif
++
+ HorizontalTabStyleViews::HorizontalTabStyleViews(
+     std::unique_ptr<TabStyleViewDelegate> delegate)
+     : delegate_(std::move(delegate)) {
+@@ -456,12 +461,28 @@
+ }
+ 
+ TabStyle::TabColors HorizontalTabStyleViews::CalculateTargetColors() const {
+-  return tab_style()->CalculateTargetColors(
++  TabStyle::TabColors colors = tab_style()->CalculateTargetColors(
+       GetSelectionState(), IsApparentlyActive(), IsHovering(),
+       delegate_->GetView()->GetWidget()
+           ? delegate_->GetView()->GetWidget()->ShouldPaintAsActive()
+           : true,
+       delegate_->GetView()->GetColorProvider());
++#if BUILDFLAG(IS_WIN)
++  // theres only glass behind these, dark text gets lost on it.
++  // win10+ has a solid titlebar so leave it alone
++  const auto* widget = delegate_->GetView()->GetWidget();
++  const auto* theme = delegate_->GetView()->GetThemeProvider();
++  if (base::win::GetVersion() < base::win::Version::WIN10 &&
++      GetSelectionState() == TabStyle::TabSelectionState::kInactive &&
++      !IsHovering() &&
++      !ShouldPaintTabBackgroundColor(TabStyle::TabSelectionState::kInactive,
++                                     /*has_custom_background=*/false) &&
++      widget && widget->ShouldWindowContentsBeTransparent() && theme &&
++      !theme->HasCustomImage(IDR_THEME_FRAME)) {
++    colors.foreground_color = SK_ColorWHITE;
++  }
++#endif
++  return colors;
+ }
+ 
+ TabStyle::SeparatorBounds HorizontalTabStyleViews::GetSeparatorBounds(
