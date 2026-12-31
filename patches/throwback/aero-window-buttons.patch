@@ -1,0 +1,137 @@
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+@@ -417,9 +417,16 @@
+   } else {
+     // The glass should extend to the bottom of the tabstrip.
+     auto* const frame = browser_widget_->GetFrameView();
+-    const int bottom =
+-        GetTopAreaHeight(frame) +
+-        browser_view_->GetFrameElementInfo().tabstrip_preferred_height;
++    const auto info = browser_view_->GetFrameElementInfo();
++    int bottom = GetTopAreaHeight(frame);
++    auto* const frame_win = views::AsViewClass<BrowserFrameViewWin>(frame);
++    if (!frame_win || !frame_win->HasGlassTitlebarRow()) {
++      bottom += info.tabstrip_preferred_height;
++    } else if (!browser_view_->ShouldDrawToolbarTabStrip() &&
++               info.tabstrip_preferred_height) {
++      // dynamic layout, the tabs are under the toolbar
++      bottom += info.toolbar_preferred_height + info.tabstrip_preferred_height;
++    }
+     const int tabstrip_region_bottom =
+         display::win::GetScreenWin()
+             ->DIPToClientPoint(GetHWND(), gfx::Point(0, bottom))
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+@@ -21,6 +21,7 @@
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/helium/helium_layout_state_controller.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/view_ids.h"
+@@ -661,10 +662,29 @@
+     return 0;
+   }
+ 
++  if (HasGlassTitlebarRow()) {
++    return FrameTopBorderThicknessPx(false) /
++               display::win::GetScreenWin()->GetScaleFactorForHWND(
++                   HWNDForView(this)) +
++           display::win::GetScreenWin()->GetSystemMetricsInDIP(SM_CYCAPTION);
++  }
++
+   // The tabstrip controls its own top padding.
+   return WindowTopY();
+ }
+ 
++bool BrowserFrameViewWin::HasGlassTitlebarRow() const {
++  // only classic has the tabs next to the system buttons, elsewhere the toolbar
++  // would cover them
++  if (ShouldBrowserCustomDrawTitlebar(GetBrowserView()) ||
++      !GetBrowserView()->GetIsNormalType()) {
++    return false;
++  }
++  const auto* const layout =
++      HeliumLayoutStateController::From(GetBrowserView()->browser());
++  return layout && !layout->IsClassicLayout();
++}
++
+ int BrowserFrameViewWin::TitlebarMaximizedVisualHeight() const {
+   int maximized_height =
+       display::win::GetScreenWin()->GetSystemMetricsInDIP(SM_CYCAPTION);
+@@ -692,6 +712,9 @@
+ }
+ 
+ int BrowserFrameViewWin::GetFrameHeight() const {
++  if (HasGlassTitlebarRow()) {
++    return std::max(0, TopAreaHeight(false) - WindowTopY());
++  }
+   const auto info = GetClientFrameElementInfo();
+   if (info.tabstrip_preferred_height) {
+     return info.tabstrip_preferred_height - WindowTopY() -
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.h b/chrome/browser/ui/views/frame/browser_frame_view_win.h
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.h
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.h
+@@ -85,6 +85,9 @@
+   // window was restored, regardless of its current state.
+   int TopAreaHeight(bool restored) const;
+ 
++  // true when the system buttons get their own row above the toolbar
++  bool HasGlassTitlebarRow() const;
++
+   const BrowserCaptionButtonContainer* caption_button_container_for_testing()
+       const {
+     return caption_button_container_;
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -430,6 +430,7 @@
+ #include "ui/gfx/color_palette.h"
+ #include "ui/gfx/win/hwnd_util.h"
+ #include "ui/native_theme/native_theme_win.h"
++#include "ui/views/win/hwnd_util.h"
+ #include "ui/views/win/scoped_fullscreen_visibility.h"
+ 
+ // To avoid conflicts with the macro from the Windows SDK...
+@@ -1818,6 +1819,22 @@
+   zen_mode_.UpdateState();
+   UpdateTabSearchBubbleHost();
+   InvalidateLayout();
++
++#if BUILDFLAG(IS_WIN)
++  // the glass has a different height in every layout
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::WeakPtr<BrowserView> view) {
++                       if (view && view->GetWidget()) {
++                         ::SetWindowPos(
++                             views::HWNDForWidget(view->GetWidget()), nullptr,
++                             0, 0, 0, 0,
++                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
++                                 SWP_NOACTIVATE | SWP_FRAMECHANGED);
++                       }
++                     },
++                     weak_ptr_factory_.GetWeakPtr()));
++#endif
+ }
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+diff --git a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -458,7 +458,12 @@
+   // win10+ has a solid titlebar so leave it alone
+   const auto* widget = delegate_->GetView()->GetWidget();
+   const auto* theme = delegate_->GetView()->GetThemeProvider();
++  // compact has the tabs on the toolbar, no glass there
++  auto* const browser = delegate_->GetBrowserWindowInterface();
++  const auto* layout =
++      browser ? HeliumLayoutStateController::From(browser) : nullptr;
+   if (base::win::GetVersion() < base::win::Version::WIN10 &&
++      !(layout && layout->IsCompactLayout()) &&
+       GetSelectionState() == TabStyle::TabSelectionState::kInactive &&
+       !IsHovering() &&
+       !ShouldPaintTabBackgroundColor(TabStyle::TabSelectionState::kInactive,

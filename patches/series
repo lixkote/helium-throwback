@@ -865,3 +865,4 @@ throwback/webgl-d3d9-fixups.patch
 throwback/aero-tabstrip.patch
 throwback/aero-tabs-polish.patch
 throwback/aero-white-tab-text.patch
+throwback/aero-window-buttons.patch
